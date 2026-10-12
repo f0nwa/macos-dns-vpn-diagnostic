@@ -7,7 +7,7 @@
 load 'lib/extract'
 
 setup() {
-  source_fns join_by_semicolon has_fact ip_is_private system_resolver_ips system_resolver_ips_all_private add_hypothesis confidence_label build_hypotheses
+  source_fns join_by_semicolon has_fact fact_value ip_is_private system_resolver_ips system_resolver_ips_all_private add_hypothesis confidence_label build_hypotheses
   FACTS_FILE="$(mktemp)"
 }
 

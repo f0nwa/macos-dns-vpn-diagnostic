@@ -1,0 +1,47 @@
+DNS configuration
+
+resolver #1
+  nameserver[0] : 2001:4860:4860::8888
+  nameserver[1] : 8.8.8.8
+  flags    : Supplemental, Request A records
+  reach    : 0x00000002 (Reachable)
+  order    : 102600
+
+resolver #2
+  nameserver[0] : 10.200.60.241
+  nameserver[1] : 10.200.60.242
+  flags    : Supplemental, Request A records
+  reach    : 0x00000002 (Reachable)
+  order    : 103200
+
+resolver #3
+  nameserver[0] : 80.58.61.250
+  nameserver[1] : 80.58.61.254
+  if_index : 13 (en0)
+  flags    : Request A records
+  reach    : 0x00000002 (Reachable)
+  order    : 200000
+
+resolver #4
+  domain   : local
+  options  : mdns
+  timeout  : 5
+  flags    : Request A records
+  reach    : 0x00000000 (Not Reachable)
+  order    : 300000
+
+DNS configuration (for scoped queries)
+
+resolver #1
+  nameserver[0] : 80.58.61.250
+  nameserver[1] : 80.58.61.254
+  if_index : 13 (en0)
+  flags    : Scoped, Request A records
+  reach    : 0x00000002 (Reachable)
+
+resolver #2
+  nameserver[0] : 10.200.60.241
+  nameserver[1] : 10.200.60.242
+  if_index : 25 (utun7)
+  flags    : Scoped, Request A records
+  reach    : 0x00000002 (Reachable)

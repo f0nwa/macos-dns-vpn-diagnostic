@@ -1,11 +1,11 @@
 #!/bin/bash
 # Description: Полная диагностика DNS/VPN/Proxy на macOS с классификацией причин и e2e-проверкой.
 # Author: f0nwa
-# Last Modified: 2026-10-08
+# Last Modified: 2026-10-12
 
 set -u
 
-SCRIPT_VERSION="2026-10-08"
+SCRIPT_VERSION="2026-10-12"
 
 # Язык интерфейса и отчёта: DNS_DIAG_LANG=ru|en, иначе по языку macOS (русский или английский).
 # tx "english" "русский" печатает строку на выбранном языке.
@@ -924,7 +924,9 @@ run_e2e_curl_probe() {
   fi
   emit_fact e2e curl_available yes "curl"
 
-  meta="$(curl -sS -o /dev/null --connect-timeout 3 --max-time 8 -w '%{remote_ip}|%{http_code}|%{time_namelookup}|%{time_connect}|%{time_appconnect}|%{errormsg}' -v "$url_probe" 2>"$curl_log")"
+  # --noproxy '*': прямой путь как у ping/host — без прокси из переменных окружения.
+  # Путь через системный прокси (как у браузеров) проверяет run_proxy_e2e_probe.
+  meta="$(curl -sS -o /dev/null --noproxy '*' --connect-timeout 3 --max-time 8 -w '%{remote_ip}|%{http_code}|%{time_namelookup}|%{time_connect}|%{time_appconnect}|%{errormsg}' -v "$url_probe" 2>"$curl_log")"
   ec=$?
   remote_ip="$(printf '%s' "$meta" | cut -d'|' -f1)"
   http_code="$(printf '%s' "$meta" | cut -d'|' -f2)"
@@ -995,6 +997,624 @@ run_e2e_curl_probe() {
   fi
   echo "curl_timing: dns=${t_dns:-0}s connect=${t_conn:-0}s tls=${t_tls:-0}s" >> "$OUT"
   sed -n '1,80p' "$curl_log" >> "$OUT" 2>/dev/null || true
+}
+
+# ---------------------------------------------------------------------------
+# Наложение туннелей (overlay): несколько VPN/прокси-клиентов одновременно.
+# Типичный случай: клиент A (Happ/xray, v2RayTun, Clash...) выставляет системный
+# HTTP(S)/SOCKS-прокси на 127.0.0.1, а клиент B (корпоративный VPN: NGate,
+# AnyConnect...) поднимает utun с маршрутами во внутренние сети и split-DNS.
+# ping/host/curl идут по таблице маршрутов (через utun B) и работают, а браузеры
+# отдают запрос в системный прокси A, который уводит его на свой удалённый
+# сервер, откуда внутренний адрес недоступен. Отдельно ловим конфликт маршрутов:
+# имя резолвит DNS туннеля B, а трафик к адресу уходит в туннель A/мимо VPN.
+# ---------------------------------------------------------------------------
+
+fact_value() {
+  # fact_value layer key [default] — последнее значение факта.
+  awk -F'\t' -v l="$1" -v k="$2" -v d="${3:-}" '($2==l && $3==k){v=$4; f=1} END{print (f ? v : d)}' "$FACTS_FILE"
+}
+
+parse_scutil_proxy() {
+  # stdin: вывод `scutil --proxy`. stdout (только верхний уровень словаря,
+  # вложенные __SCOPED__ не учитываются):
+  #   http|host|port, https|host|port, socks|host|port — только включённые;
+  #   pac|url — если включён PAC; exception|pattern — элементы ExceptionsList.
+  awk '
+    function val(s) { sub(/^[^:]*:[[:space:]]*/, "", s); sub(/[[:space:]]+$/, "", s); return s }
+    {
+      line=$0
+      if (line ~ /^[[:space:]]*}/) { depth--; if (depth < 2) inexc=0; next }
+      if (depth == 1 && line ~ /^[[:space:]]*[A-Za-z_]+[[:space:]]*:/) {
+        k=line; sub(/^[[:space:]]*/, "", k); sub(/[[:space:]]*:.*$/, "", k)
+        if (k == "ExceptionsList") inexc=1; else kv[k]=val(line)
+      } else if (depth == 2 && inexc && line ~ /:/) {
+        v=val(line); if (v != "") print "exception|" v
+      }
+      if (line ~ /\{[[:space:]]*$/) depth++
+    }
+    END {
+      if (kv["HTTPEnable"] == "1" && kv["HTTPProxy"] != "") print "http|" kv["HTTPProxy"] "|" (kv["HTTPPort"] == "" ? "80" : kv["HTTPPort"])
+      if (kv["HTTPSEnable"] == "1" && kv["HTTPSProxy"] != "") print "https|" kv["HTTPSProxy"] "|" (kv["HTTPSPort"] == "" ? "443" : kv["HTTPSPort"])
+      if (kv["SOCKSEnable"] == "1" && kv["SOCKSProxy"] != "") print "socks|" kv["SOCKSProxy"] "|" (kv["SOCKSPort"] == "" ? "1080" : kv["SOCKSPort"])
+      if (kv["ProxyAutoConfigEnable"] == "1") print "pac|" kv["ProxyAutoConfigURLString"]
+    }'
+}
+
+select_https_proxy() {
+  # stdin: вывод parse_scutil_proxy. Какой прокси macOS-браузер возьмёт для
+  # https:// URL: «Защищённый веб-прокси» (HTTPS), иначе SOCKS. HTTP-прокси
+  # для https не используется.
+  awk -F'|' '$1=="https"{h=$0} $1=="socks"{s=$0} END{if (h != "") print h; else if (s != "") print s}'
+}
+
+proxy_host_is_local() {
+  case "$1" in
+    127.*|localhost|::1|\[::1\]) return 0 ;;
+  esac
+  return 1
+}
+
+proxy_exception_matches() {
+  # proxy_exception_matches host "pattern1<NL>pattern2..." — попадает ли имя в
+  # исключения системного прокси (ExceptionsList / «Не использовать прокси для»).
+  # Шаблоны с * сравниваются как glob (*.crpt.ru), с ведущей точкой — как
+  # суффикс, остальные — точное совпадение. CIDR-исключения (10.0/8) к имени
+  # не применяются: браузер сравнивает с ними только IP-литералы в URL.
+  local host pat
+  host="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')"
+  while IFS= read -r pat; do
+    [ -z "$pat" ] && continue
+    pat="$(printf '%s' "$pat" | tr '[:upper:]' '[:lower:]')"
+    case "$pat" in
+      *\**)
+        # shellcheck disable=SC2254
+        case "$host" in $pat) return 0 ;; esac
+        ;;
+      .*)
+        case "$host" in *"$pat") return 0 ;; esac
+        ;;
+      *)
+        [ "$host" = "$pat" ] && return 0
+        ;;
+    esac
+  done <<< "$2"
+  return 1
+}
+
+parse_utun_owners() {
+  # stdin: вывод `lsof -nP`. Процесс, держащий управляющий сокет
+  # com.apple.net.utun_control с unit N, владеет интерфейсом utun(N-1).
+  # stdout: utunN|pid|command (command обрезан lsof до 9 символов).
+  awk '/utun_control/ {
+    if (match($0, /unit [0-9]+/)) {
+      n = substr($0, RSTART + 5, RLENGTH - 5) + 0
+      if (n > 0) print "utun" (n - 1) "|" $2 "|" $1
+    }
+  }' | sort -u
+}
+
+vpn_app_hint() {
+  # Человеческое имя клиента по имени процесса и его родителя.
+  local s
+  s="$(printf '%s %s' "$1" "${2:-}" | tr '[:upper:]' '[:lower:]')"
+  case "$s" in
+    *happ*) echo "Happ" ;;
+    *ngate*|*cryptopro*) echo "CryptoPro NGate" ;;
+    *v2raytun*) echo "v2RayTun" ;;
+    *hiddify*) echo "Hiddify" ;;
+    *foxray*) echo "FoXray" ;;
+    *v2rayn*) echo "v2rayN" ;;
+    *nekoray*|*nekobox*) echo "NekoRay" ;;
+    *clash*|*mihomo*) echo "Clash" ;;
+    *shadowrocket*) echo "Shadowrocket" ;;
+    *outline*) echo "Outline" ;;
+    *amnezia*) echo "AmneziaVPN" ;;
+    *tailscale*) echo "Tailscale" ;;
+    *wireguard*) echo "WireGuard" ;;
+    *pritunl*) echo "Pritunl" ;;
+    *tunnelblick*) echo "Tunnelblick" ;;
+    *viscosity*) echo "Viscosity" ;;
+    *openvpn*) echo "OpenVPN" ;;
+    *zerotier*) echo "ZeroTier" ;;
+    *hamachi*) echo "LogMeIn Hamachi" ;;
+    *warp*|*cloudflare*) echo "Cloudflare WARP" ;;
+    *netbird*) echo "NetBird" ;;
+    *zscaler*) echo "Zscaler" ;;
+    *pulse*|*ivanti*) echo "Ivanti/Pulse Secure" ;;
+    *checkpoint*|*tracsrvwrapper*) echo "Check Point" ;;
+    *kaspersky*|*ksde*) echo "Kaspersky VPN" ;;
+    *windscribe*) echo "Windscribe" ;;
+    *surfshark*) echo "Surfshark" ;;
+    *expressvpn*) echo "ExpressVPN" ;;
+    *anyconnect*|*cisco*|*vpnagent*) echo "Cisco AnyConnect" ;;
+    *forti*) echo "FortiClient" ;;
+    *globalprotect*|*pangp*) echo "GlobalProtect" ;;
+    *mullvad*) echo "Mullvad" ;;
+    *proton*) echo "ProtonVPN" ;;
+    *nord*) echo "NordVPN" ;;
+    *sing-box*|*singbox*) echo "sing-box" ;;
+    *xray*|*v2ray*) echo "xray/v2ray" ;;
+    *) echo "" ;;
+  esac
+}
+
+describe_pid() {
+  # "comm (PID n[, родитель p]) [Приложение]"
+  local pid="$1" fallback="${2:-?}" comm ppid pcomm app out
+  comm="$(ps -o comm= -p "$pid" 2>/dev/null | awk -F/ '{print $NF}')"
+  [ -n "$comm" ] || comm="$fallback"
+  ppid="$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ')"
+  pcomm=""
+  if [ -n "$ppid" ] && [ "$ppid" != "1" ] && [ "$ppid" != "0" ]; then
+    pcomm="$(ps -o comm= -p "$ppid" 2>/dev/null | awk -F/ '{print $NF}')"
+  fi
+  out="$comm (PID $pid"
+  [ -n "$pcomm" ] && out="$out, $(tx "parent" "родитель") $pcomm"
+  out="$out)"
+  app="$(vpn_app_hint "$comm" "$pcomm")"
+  # Ядро xray/v2ray само по себе — не приложение: ищем владельца среди запущенных процессов.
+  if [ "$app" = "xray/v2ray" ] || [ -z "$app" ]; then
+    local guess
+    guess="$(vpn_app_hint "$(printf '%s\n' "${PROC_NAMES:-}" | grep -iE 'happ|v2raytun|hiddify|foxray|v2rayn|nekoray|clash|shadowrocket|amnezia|outline' | head -1)")"
+    if [ -n "$guess" ] && [ "$app" = "xray/v2ray" ]; then app="$guess"; fi
+  fi
+  [ -n "$app" ] && out="$out [$app]"
+  printf '%s' "$out"
+}
+
+route_iface_for() {
+  route -n get "$1" 2>/dev/null | awk '/interface:/{print $2; exit}'
+}
+
+detect_route_overlaps() {
+  # stdin: `netstat -rn -f inet`. Одинаковый префикс (без ifscope-флага I)
+  # одновременно на нескольких интерфейсах, хотя бы один из них utun:
+  # два туннеля претендуют на одну и ту же сеть. stdout: dest|iface1,iface2
+  awk 'NF >= 4 && ($1 ~ /^[0-9]/ || $1 == "default") && $3 !~ /I/ && $4 !~ /^lo/ {
+      key = $1 SUBSEP $4
+      if (!(key in seen)) { seen[key] = 1; ifs[$1] = (ifs[$1] == "" ? $4 : ifs[$1] "," $4); cnt[$1]++ }
+    }
+    END { for (d in cnt) if (cnt[d] > 1 && ifs[d] ~ /utun/) print d "|" ifs[d] }' | sort
+}
+
+utun_owner_of() {
+  # Владелец utun из фактов overlay/utun_owner (см. run_tunnel_overlay_check).
+  awk -F'\t' -v u="$1" '$2=="overlay"&&$3=="utun_owner"{split($4,p,"|"); if (p[1]==u) v=p[2]} END{print v}' "$FACTS_FILE"
+}
+
+run_proxy_e2e_probe() {
+  # Повторяет путь браузера: тот же https-запрос, но через системный прокси.
+  local domain="$1" proxy_url="$2" log meta ec http_code t_conn t_tls http_connect note
+  log="/tmp/dns_diag_curl_proxy_${TS_TAG}_$$.log"
+  ec=0
+  PROXY_E2E_VERDICT="not_run"
+  command -v curl >/dev/null 2>&1 || return 0
+  meta="$(curl -sS -o /dev/null --proxy "$proxy_url" --connect-timeout 4 --max-time 10 \
+    -w '%{http_code}|%{time_connect}|%{time_appconnect}|%{http_connect}' -v "https://$domain" 2>"$log")" || ec=$?
+  http_code="$(printf '%s' "$meta" | cut -d'|' -f1)"
+  t_conn="$(printf '%s' "$meta" | cut -d'|' -f2)"
+  t_tls="$(printf '%s' "$meta" | cut -d'|' -f3)"
+  http_connect="$(printf '%s' "$meta" | cut -d'|' -f4)"
+
+  if [ "$ec" -eq 0 ] && printf '%s' "$http_code" | grep -Eq '^[23][0-9][0-9]$'; then
+    PROXY_E2E_VERDICT="PASS"; note=http_ok
+  else
+    PROXY_E2E_VERDICT="FAIL"
+    if [ "$ec" -eq 7 ] && ! awk "BEGIN{exit !(${t_conn:-0} > 0)}"; then
+      note=proxy_unreachable
+    elif [ -n "$http_connect" ] && [ "$http_connect" != "000" ] && [ "$http_connect" != "200" ]; then
+      note="proxy_refused_connect_$http_connect"
+    elif [ "$ec" -eq 28 ]; then
+      note=timeout_via_proxy
+    elif [ "$ec" -eq 35 ] || [ "$ec" -eq 60 ] || [ "$ec" -eq 51 ]; then
+      note=tls_via_proxy
+    elif [ "$ec" -eq 0 ]; then
+      PROXY_E2E_VERDICT="DEGRADED"; note="http_$http_code"
+    else
+      note="curl_exit_$ec"
+    fi
+  fi
+  emit_fact overlay proxy_probe_verdict "$PROXY_E2E_VERDICT" "curl --proxy"
+  emit_fact overlay proxy_probe_note "$note" "curl --proxy"
+  {
+    echo "proxy_probe: proxy=$proxy_url exit=$ec http_connect=${http_connect:-000} http_code=${http_code:-000} connect=${t_conn:-0}s tls=${t_tls:-0}s verdict=$PROXY_E2E_VERDICT note=$note"
+    sed -n '1,40p' "$log" 2>/dev/null
+  } >> "$OUT"
+  rm -f "$log"
+}
+
+parse_scutil_resolvers() {
+  # stdin: `scutil --dns`. stdout: section|rid|iface|order|domain|ns1,ns2|flags
+  # section=main (основная конфигурация) или scoped (for scoped queries);
+  # iface/domain/order = "-", если не заданы.
+  awk '
+    function flush() {
+      if (rid != "" && ns != "") print section "|" rid "|" (iface == "" ? "-" : iface) "|" (order == "" ? "-" : order) "|" (domain == "" ? "-" : domain) "|" ns "|" flags
+      rid = ""; iface = ""; order = ""; domain = ""; ns = ""; flags = ""
+    }
+    BEGIN { section = "main" }
+    /^DNS configuration \(for scoped queries\)/ { flush(); section = "scoped"; next }
+    /^[[:space:]]*resolver #[0-9]+/ { flush(); rid = $2; gsub("#", "", rid); next }
+    /^[[:space:]]*domain[[:space:]]*:/ { v = $0; sub(/^[^:]*:[[:space:]]*/, "", v); domain = v; next }
+    /^[[:space:]]*order[[:space:]]*:/ { order = $3; next }
+    /^[[:space:]]*flags[[:space:]]*:/ { v = $0; sub(/^[^:]*:[[:space:]]*/, "", v); flags = v; next }
+    /if_index[[:space:]]*:/ { if ($0 ~ /\(/) { v = $0; sub(/^.*\(/, "", v); sub(/\).*$/, "", v); iface = v } next }
+    /nameserver\[[0-9]+\][[:space:]]*:/ { ns = (ns == "" ? $3 : ns "," $3); next }
+    END { flush() }'
+}
+
+effective_resolver_for() {
+  # effective_resolver_for domain < parse_scutil_resolvers: какой резолвер из
+  # основной конфигурации системный резолвер возьмёт для имени. Сначала
+  # резолвер с самым длинным совпавшим доменом, иначе резолвер без домена с
+  # наименьшим order (он стоит первым). mDNS-домены (local, *.arpa) не в счёт.
+  # stdout: строка в формате parse_scutil_resolvers.
+  awk -F'|' -v d="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')" '
+    $1 != "main" { next }
+    $5 != "-" {
+      dom = tolower($5)
+      if ((d == dom || substr(d, length(d) - length(dom)) == "." dom) && length(dom) > blen) { blen = length(dom); best = $0 }
+      next
+    }
+    {
+      o = ($4 == "-" ? 999999999 : $4 + 0)
+      if (def == "" || o < dorder) { def = $0; dorder = o }
+    }
+    END { print (best != "" ? best : def) }'
+}
+
+attribute_resolver_iface() {
+  # attribute_resolver_iface "<строка резолвера>" "<все резолверы>" "<VPN-туннели>"
+  # Чей это резолвер: свой if_index -> scoped-резолвер с тем же набором
+  # nameserver -> туннель, через который маршрутизируется первый nameserver ->
+  # единственный VPN-туннель, у которого своего резолвера нет (с пометкой «~»).
+  local line="$1" all="$2" tunnels="$3" iface ns first via t owned unowned="" n=0
+  iface="$(printf '%s' "$line" | cut -d'|' -f3)"
+  ns="$(printf '%s' "$line" | cut -d'|' -f6)"
+  if [ "$iface" != "-" ] && [ -n "$iface" ]; then echo "$iface"; return; fi
+  iface="$(printf '%s\n' "$all" | awk -F'|' -v ns="$ns" '$1=="scoped" && $6==ns && $3!="-" {print $3; exit}')"
+  if [ -n "$iface" ]; then echo "$iface"; return; fi
+  first="${ns%%,*}"
+  via="$(route_iface_for "$first")"
+  case "$via" in utun*|ppp*|ipsec*|tun*|tap*) echo "$via"; return ;; esac
+  # Туннели без собственного резолвера (ни в одном резолвере их iface нет).
+  while IFS= read -r t; do
+    [ -z "$t" ] && continue
+    owned="$(printf '%s\n' "$all" | awk -F'|' -v t="$t" '$3==t{print "y"; exit}')"
+    if [ -z "$owned" ]; then unowned="$t"; n=$((n + 1)); fi
+  done <<< "$tunnels"
+  if [ "$n" -eq 1 ]; then echo "~$unowned"; return; fi
+  echo "-"
+}
+
+client_fix_hint() {
+  # Как убрать конкретный вид наложения в известном клиенте. $1 — приложение, $2 — dns|route|proxy.
+  local app kind="$2"
+  app="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')"
+  case "$kind:$app" in
+    dns:*pritunl*|dns:*openvpn*|dns:*tunnelblick*|dns:*viscosity*)
+      tx "disable taking DNS servers from this VPN in its profile (OpenVPN: pull-filter ignore \"dhcp-option DNS\"), or ask its admin to push DNS only for its own domains" "отключить в его профиле приём DNS-серверов от VPN (OpenVPN: pull-filter ignore \"dhcp-option DNS\") или попросить админа выдавать DNS только для своих доменов" ;;
+    dns:*wireguard*) tx "remove the DNS = line from the [Interface] section of the tunnel" "убрать строку DNS = из секции [Interface] туннеля" ;;
+    dns:*tailscale*) tx "tailscale set --accept-dns=false" "tailscale set --accept-dns=false" ;;
+    dns:*happ*|dns:*v2raytun*|dns:*hiddify*|dns:*clash*|dns:*xray*|dns:*sing-box*|dns:*shadowrocket*)
+      tx "turn off DNS interception / fake-ip in the client or add a direct DNS rule for the domain" "выключить в клиенте перехват DNS / fake-ip или добавить для домена правило DNS direct" ;;
+    route:*happ*|route:*v2raytun*|route:*hiddify*|route:*clash*|route:*xray*|route:*sing-box*|route:*shadowrocket*|proxy:*)
+      tx "add a direct rule for the domain and the private networks (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16) in the client routing" "добавить в маршрутизации клиента правило direct для домена и частных сетей (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16)" ;;
+    route:*)
+      tx "exclude this network from the tunnel (split tunneling) or stop sending all traffic through it" "исключить эту сеть из туннеля (split tunneling) или не заворачивать в него весь трафик" ;;
+    *) tx "configure split tunneling / split DNS in it only for its own networks" "настроить в нём split tunneling / split DNS только для его сетей" ;;
+  esac
+}
+
+nameservers_answer_ok() {
+  # nameservers_answer_ok "ns1,ns2" -> печатает ok, если хоть один из них вернул ответ на домен.
+  local ns
+  for ns in $(printf '%s' "$1" | tr ',' ' '); do
+    if awk -F'\t' -v s="server=$ns;" '$2=="resolver"&&$3=="dns_server_probe"&&index($4, s)==1&&$4 ~ /result=ok/{f=1} END{exit !f}' "$FACTS_FILE"; then
+      echo ok
+      return 0
+    fi
+  done
+}
+
+tunnel_label() {
+  # Короткое имя стороны для сообщений: «Pritunl (utun6)», иначе «процесс (utun6)» или просто «utun6».
+  local ifc="$1" owner name
+  owner="$(utun_owner_of "$ifc")"
+  name="$(printf '%s' "$owner" | sed -n 's/.*\[\([^]]*\)\]$/\1/p')"
+  [ -n "$name" ] || name="$(printf '%s' "$owner" | awk '{print $1}')"
+  if [ -n "$name" ]; then printf '%s (%s)' "$name" "$ifc"; else printf '%s' "$ifc"; fi
+}
+
+run_tunnel_arbitration() {
+  # Опись туннелей/прокси и роль каждого для проверяемого домена:
+  # needed — через него домен резолвится и/или идёт трафик к адресу;
+  # conflict — перехватывает DNS/маршрут/трафик браузера, предназначенный нужному;
+  # neutral — на этот домен не влияет. Вызывается в конце run_tunnel_overlay_check.
+  local domain="$1" target_ip="$2" target_iface="$3" resolvers tunnels t ip routes full eff eff_iface eff_ns eff_order
+  local eff_ok=no line r_iface r_ns r_order r_ok role reason app probable="" needed="" conflict_found=no
+  local needed_label conflict_label hint fixes="" internal=no proxy_owner
+
+  resolvers="$(printf '%s\n' "${SCUTIL_DNS_RAW:-}" | parse_scutil_resolvers)"
+  tunnels="$(awk -F'\t' '$2=="route"&&$3=="utun_iface"&&$4 !~ /;ip=none;/{v=$4; sub(/^iface=/,"",v); sub(/;.*/,"",v); print v}' "$FACTS_FILE" | sort -u)"
+  if { [ -n "$target_ip" ] && ip_is_private "$target_ip"; } || has_fact external internal_domain_expected yes; then
+    internal=yes
+  fi
+
+  echo -e "\n>> TUNNEL_ARBITRATION ($domain)" >> "$OUT"
+  # DNS: какой резолвер реально обслуживает домен и кому он принадлежит.
+  eff="$(printf '%s\n' "$resolvers" | effective_resolver_for "$domain")"
+  if [ -n "$eff" ]; then
+    eff_iface="$(attribute_resolver_iface "$eff" "$resolvers" "$tunnels")"
+    eff_ns="$(printf '%s' "$eff" | cut -d'|' -f6)"
+    eff_order="$(printf '%s' "$eff" | cut -d'|' -f4)"
+    [ "$(nameservers_answer_ok "$eff_ns")" = "ok" ] && eff_ok=yes
+    echo "effective_resolver=#$(printf '%s' "$eff" | cut -d'|' -f2) ns=$eff_ns order=$eff_order owner=$eff_iface answers_domain=$eff_ok" >> "$OUT"
+    emit_fact overlay effective_resolver "iface=$eff_iface;ns=$eff_ns;order=$eff_order;ok=$eff_ok" "scutil --dns"
+  fi
+
+  # Нужные туннели: их резолвер знает домен (если домен внутренний) или через них идёт маршрут к адресу.
+  while IFS= read -r line; do
+    [ -z "$line" ] && continue
+    [ "$(printf '%s' "$line" | cut -d'|' -f1)" = "main" ] || continue
+    [ "$(printf '%s' "$line" | cut -d'|' -f5)" = "-" ] || continue
+    r_ns="$(printf '%s' "$line" | cut -d'|' -f6)"
+    r_iface="$(attribute_resolver_iface "$line" "$resolvers" "$tunnels")"
+    r_order="$(printf '%s' "$line" | cut -d'|' -f4)"
+    r_ok="$(nameservers_answer_ok "$r_ns")"
+    echo "resolver ns=$r_ns order=$r_order owner=$r_iface answers_domain=${r_ok:-no}" >> "$OUT"
+    if [ "$r_ok" = "ok" ] && [ "$internal" = "yes" ]; then
+      case "$r_iface" in
+        utun*|~utun*|ppp*|ipsec*|tun*) needed="$needed ${r_iface#\~}" ;;
+      esac
+    fi
+  done <<< "$resolvers"
+  if [ "$internal" = "yes" ] && printf '%s' "${target_iface:-}" | grep -q '^utun' && ! has_fact overlay dns_route_mismatch_kind other_tunnel; then
+    needed="$needed $target_iface"
+  fi
+  needed="$(printf '%s\n' $needed | awk 'NF && !seen[$0]++' | tr '\n' ' ' | sed 's/[[:space:]]*$//')"
+
+  # Конфликт 1 (DNS): первым стоит резолвер другого туннеля, и он домен не знает.
+  if [ -n "$needed" ] && [ "$eff_ok" = "no" ] && [ -n "${eff_iface:-}" ] && [ "$eff_iface" != "-" ] \
+    && ! printf ' %s ' "$needed" | grep -q " ${eff_iface#\~} "; then
+    case "${eff_iface#\~}" in
+      utun*|ppp*|ipsec*|tun*)
+        emit_fact overlay conflict "${eff_iface#\~}|dns|$eff_ns|$eff_order" "scutil --dns order"
+        case "$eff_iface" in \~*) probable="$(tx " (the resolver is attributed to this tunnel indirectly: it is the only VPN tunnel without its own DNS)" " (резолвер приписан туннелю косвенно: это единственный VPN-туннель без собственного DNS)")" ;; esac
+        ;;
+    esac
+  fi
+  # Конфликт 2 (маршрут): DNS нужного туннеля, а трафик к адресу уходит в другой туннель.
+  if has_fact overlay dns_route_mismatch_kind other_tunnel; then
+    emit_fact overlay conflict "$target_iface|route|$target_ip|-" "route -n get"
+  fi
+  # Конфликт 3 (прокси): системный прокси уводит браузеры мимо нужного туннеля.
+  if has_fact overlay proxy_tunnel_overlay yes; then
+    emit_fact overlay conflict "proxy|proxy|${PROXY_ENDPOINT:-}|-" "scutil --proxy"
+  fi
+
+  # Опись: каждая сторона и её роль.
+  for t in $tunnels; do
+    ip="$(awk -F'\t' -v t="$t" '$2=="route"&&$3=="utun_iface"&&$4 ~ ("^iface=" t ";"){v=$4; sub(/.*;ip=/,"",v); sub(/;.*/,"",v); print v}' "$FACTS_FILE" | tail -1)"
+    routes="$(netstat -rn -f inet 2>/dev/null | awk -v t="$t" '$4==t && $1 ~ /^[0-9]|^default$/ {c++} END{print c+0}')"
+    full="$(netstat -rn -f inet 2>/dev/null | awk -v t="$t" '$4==t && ($1=="default" || $1=="0/1" || $1=="128.0/1" || $1=="0.0.0.0/1" || $1=="128.0.0.0/1") && $3 !~ /I/ {f=1} END{print (f ? "yes" : "no")}')"
+    role=neutral; reason=""
+    if awk -F'\t' -v t="$t" '$2=="overlay"&&$3=="conflict"&&index($4, t "|")==1{f=1} END{exit !f}' "$FACTS_FILE"; then
+      role=conflict
+      reason="$(awk -F'\t' -v t="$t" '$2=="overlay"&&$3=="conflict"&&index($4, t "|")==1{split($4,p,"|"); printf "%s%s", (n++ ? "," : ""), p[2]}' "$FACTS_FILE")"
+    elif printf ' %s ' "$needed" | grep -q " $t "; then
+      role=needed
+    fi
+    echo "tunnel $t ip=$ip owner=$(utun_owner_of "$t") routes=$routes full_tunnel=$full role=$role${reason:+ reason=$reason}" >> "$OUT"
+    emit_fact overlay tunnel_role "$t|$role|$(utun_owner_of "$t")|$reason" "arbitration"
+  done
+  if [ -n "${PROXY_ENDPOINT:-}" ]; then
+    proxy_owner="$(fact_value overlay system_proxy_owner)"
+    if has_fact overlay proxy_tunnel_overlay yes; then role=conflict; reason=proxy; else role=neutral; reason=""; fi
+    echo "proxy $PROXY_ENDPOINT owner=$proxy_owner role=$role${reason:+ reason=$reason}" >> "$OUT"
+    emit_fact overlay tunnel_role "proxy $PROXY_ENDPOINT|$role|$proxy_owner|$reason" "arbitration"
+  fi
+
+  # Итоговая рекомендация: что оставить, что мешает и как это убрать.
+  if has_fact overlay conflict; then
+    conflict_found=yes
+    emit_fact overlay arbitration_conflict yes "arbitration"
+  else
+    emit_fact overlay arbitration_conflict no "arbitration"
+  fi
+  echo "needed=${needed:-none} conflict=$conflict_found" >> "$OUT"
+  [ "$conflict_found" = "yes" ] || return 0
+
+  needed_label=""
+  for t in $needed; do
+    needed_label="${needed_label:+$needed_label, }$(tunnel_label "$t")"
+  done
+  while IFS='|' read -r t kind detail order; do
+    [ -z "${t:-}" ] && continue
+    if [ "$t" = "proxy" ]; then
+      conflict_label="$(tx "system proxy" "системный прокси") $detail"
+      app="$(fact_value overlay system_proxy_owner)"
+    else
+      conflict_label="$(tunnel_label "$t")"
+      app="$(utun_owner_of "$t")"
+    fi
+    hint="$(client_fix_hint "$app" "$kind")"
+    case "$kind" in
+      dns)
+        # Отдельная причина: DNS-наложение раньше никак не объяснялось.
+        add_cause "$(tx "Tunnel overlay (DNS): the system resolver asks $detail of $conflict_label$probable first (order $order), and it does not know $domain. The DNS of ${needed_label:-the needed tunnel} knows it but is not reached. Keep: ${needed_label:-the needed tunnel}. $conflict_label: disconnect it while working with $domain, or $hint." "Наложение туннелей (DNS): системный резолвер сначала спрашивает $detail туннеля $conflict_label$probable (order $order), а тот не знает $domain. DNS ${needed_label:-нужного туннеля} домен знает, но до него запрос не доходит. Оставить: ${needed_label:-нужный туннель}. $conflict_label: отключить на время работы с $domain, либо $hint.")"
+        ;;
+    esac
+    fixes="${fixes:+$fixes; }$conflict_label → $hint"
+  done < <(awk -F'\t' '$2=="overlay"&&$3=="conflict"{print $4}' "$FACTS_FILE" | awk '!seen[$0]++')
+  echo "keep=${needed_label:-n/a}" >> "$OUT"
+  echo "fix=$fixes" >> "$OUT"
+  emit_fact overlay keep "${needed_label:-}" "arbitration"
+  emit_fact overlay fix "$fixes" "arbitration"
+}
+
+run_tunnel_overlay_check() {
+  # Вызывать после run_e2e_curl_probe: нужны remote_ip и результат прямого пути.
+  local domain="$1" probe_domain="${2:-$1}" parsed sel kind phost pport proxy_url endpoint
+  local exceptions owner_pid owner_desc listener target_ip target_iface target_owner
+  local dns_server dns_iface dns_owner="" owners utun_v4 owners_count overlaps suffix svc_list bypass_cmd
+  local direct_verdict pac_url in_exc=no ui pid cmd p
+
+  PROXY_E2E_VERDICT="not_run"
+  PROXY_ENDPOINT=""
+  echo -e "\n>> TUNNEL_OVERLAY" >> "$OUT"
+
+  parsed="$(printf '%s\n' "${SCUTIL_PROXY_RAW:-}" | parse_scutil_proxy)"
+  exceptions="$(printf '%s\n' "$parsed" | awk -F'|' '$1=="exception"{print $2}')"
+  pac_url="$(printf '%s\n' "$parsed" | awk -F'|' '$1=="pac"{print $2; exit}')"
+  sel="$(printf '%s\n' "$parsed" | select_https_proxy)"
+
+  # Владельцы utun: кто какой туннель держит.
+  owners="$(run_with_timeout 10 run_sudo lsof -nP 2>/dev/null | parse_utun_owners)"
+  utun_v4="$(awk -F'\t' '$2=="route"&&$3=="utun_iface"&&$4 !~ /;ip=none;/{v=$4; sub(/^iface=/,"",v); sub(/;.*/,"",v); print v}' "$FACTS_FILE" | sort -u)"
+  if [ -n "$owners" ]; then
+    while IFS='|' read -r ui pid cmd; do
+      [ -z "${ui:-}" ] && continue
+      owner_desc="$(describe_pid "$pid" "$cmd")"
+      echo "utun_owner $ui: $owner_desc" >> "$OUT"
+      emit_fact overlay utun_owner "$ui|$owner_desc" "lsof utun_control"
+    done <<< "$owners"
+  else
+    echo "utun_owner: $(tx "unknown (lsof gave no utun_control sockets)" "неизвестно (lsof не показал сокеты utun_control)")" >> "$OUT"
+  fi
+  echo "tunnels_ipv4=$(printf '%s' "$utun_v4" | tr '\n' ' ' | sed 's/[[:space:]]*$//')" >> "$OUT"
+
+  # Несколько одновременных «перехватчиков»: туннели с IPv4 + локальный системный прокси.
+  owners_count="$(printf '%s\n' "$utun_v4" | awk 'NF{c++} END{print c+0}')"
+
+  # Системный прокси: адрес, владелец, исключения.
+  if [ -n "$sel" ]; then
+    kind="$(printf '%s' "$sel" | cut -d'|' -f1)"
+    phost="$(printf '%s' "$sel" | cut -d'|' -f2)"
+    pport="$(printf '%s' "$sel" | cut -d'|' -f3)"
+    endpoint="$phost:$pport"
+    PROXY_ENDPOINT="$endpoint"
+    if [ "$kind" = "socks" ]; then proxy_url="socks5h://$endpoint"; else proxy_url="http://$endpoint"; fi
+    owner_desc="$(tx "remote proxy" "удалённый прокси")"
+    if proxy_host_is_local "$phost"; then
+      owner_desc="$(tx "unknown (nobody found listening on the port)" "неизвестно (слушатель порта не найден)")"
+      listener="$(run_sudo lsof -nP -iTCP:"$pport" -sTCP:LISTEN 2>/dev/null | awk 'NR>1{print $2 "|" $1; exit}')"
+      if [ -n "$listener" ]; then
+        owner_pid="${listener%%|*}"
+        owner_desc="$(describe_pid "$owner_pid" "${listener#*|}")"
+      fi
+      owners_count=$((owners_count + 1))
+    fi
+    emit_fact overlay system_proxy "$kind|$endpoint" "scutil --proxy"
+    emit_fact overlay system_proxy_owner "$owner_desc" "lsof LISTEN"
+    echo "system_proxy=$kind $endpoint owner=$owner_desc" >> "$OUT"
+    echo "proxy_exceptions=$(printf '%s' "$exceptions" | tr '\n' ',' | sed 's/,$//; s/,/, /g')" >> "$OUT"
+    if proxy_exception_matches "$domain" "$exceptions" || { [ "$probe_domain" != "$domain" ] && proxy_exception_matches "$probe_domain" "$exceptions"; }; then
+      in_exc=yes
+    fi
+    emit_fact overlay domain_in_proxy_exceptions "$in_exc" "scutil --proxy"
+    echo "domain_in_proxy_exceptions=$in_exc" >> "$OUT"
+  else
+    echo "system_proxy=none" >> "$OUT"
+  fi
+  [ -n "$pac_url" ] && echo "pac_url=$pac_url" >> "$OUT"
+  [ "$owners_count" -gt 1 ] && emit_fact overlay multiple_interceptors "$owners_count" "utun+proxy"
+  echo "interceptors_count=$owners_count" >> "$OUT"
+
+  # Куда реально уходит трафик к адресу домена и через какой интерфейс пришёл DNS-ответ.
+  target_ip="$(fact_value e2e remote_ip)"
+  if [ -z "$target_ip" ] || [ "$target_ip" = "n/a" ]; then
+    target_ip="$(system_resolver_ips | awk '{print $1}')"
+  fi
+  if [ -z "$target_ip" ] || [ "$target_ip" = "-" ]; then
+    # Системный резолвер не ответил (например, его перехватил DNS другого туннеля):
+    # берём адрес от того DNS-сервера, который домен знает.
+    target_ip="$(awk -F'\t' '$2=="resolver"&&$3=="dns_server_probe"&&$4 ~ /result=ok/{v=$4; sub(/.*;ips=/,"",v); sub(/[;,].*/,"",v); if (v != "" && v != "-") {print v; exit}}' "$FACTS_FILE")"
+  fi
+  if [ -n "$target_ip" ] && [ "$target_ip" != "-" ]; then
+    target_iface="$(route_iface_for "$target_ip")"
+    target_owner="$(utun_owner_of "${target_iface:-none}")"
+    emit_fact overlay target_ip "$target_ip" "e2e/system resolver"
+    emit_fact overlay target_route_iface "${target_iface:-unknown}" "route -n get"
+    echo "target_ip=$target_ip route_iface=${target_iface:-unknown} owner=${target_owner:-n/a}" >> "$OUT"
+  fi
+  dns_server="$(awk -F'\t' '$2=="resolver"&&$3=="dns_server_probe"&&$4 ~ /result=ok/{v=$4; sub(/^server=/,"",v); sub(/;.*/,"",v); print v; exit}' "$FACTS_FILE")"
+  if [ -n "$dns_server" ]; then
+    dns_iface="$(route_iface_for "$dns_server")"
+    emit_fact overlay dns_route_iface "${dns_iface:-unknown}" "route -n get"
+    echo "dns_server=$dns_server route_iface=${dns_iface:-unknown}" >> "$OUT"
+  fi
+
+  # Конфликт маршрутов: внутреннее имя резолвит DNS туннеля X, а трафик уходит не в X.
+  if [ -n "${dns_iface:-}" ] && [ -n "${target_iface:-}" ] && printf '%s' "$dns_iface" | grep -q '^utun' \
+    && [ "$target_iface" != "$dns_iface" ] && ip_is_private "$target_ip"; then
+    emit_fact overlay dns_route_mismatch yes "route -n get"
+    echo "dns_route_mismatch=yes" >> "$OUT"
+    if printf '%s' "$target_iface" | grep -q '^utun'; then
+      emit_fact overlay dns_route_mismatch_kind other_tunnel "route -n get"
+      dns_owner="$(utun_owner_of "$dns_iface")"
+      add_cause "$(tx "Tunnel overlay: $domain is resolved by the DNS of tunnel $dns_iface${dns_owner:+ ($dns_owner)}, but traffic to $target_ip goes into another tunnel $target_iface${target_owner:+ ($target_owner)}. Disconnect one of the clients or exclude this network from the second tunnel (split tunneling)." "Наложение туннелей: $domain резолвит DNS туннеля $dns_iface${dns_owner:+ ($dns_owner)}, а трафик к $target_ip уходит в другой туннель $target_iface${target_owner:+ ($target_owner)}. Отключите один из клиентов или исключите эту сеть из второго туннеля (split tunneling).")"
+    else
+      emit_fact overlay dns_route_mismatch_kind no_vpn_route "route -n get"
+      add_cause "$(tx "$domain is resolved by the VPN DNS ($dns_iface), but there is no VPN route to $target_ip: traffic goes via $target_iface past the tunnel" "$domain резолвит DNS VPN ($dns_iface), но маршрута в VPN до $target_ip нет: трафик уходит через $target_iface мимо туннеля")"
+    fi
+  else
+    emit_fact overlay dns_route_mismatch no "route -n get"
+    echo "dns_route_mismatch=no" >> "$OUT"
+  fi
+
+  overlaps="$(netstat -rn -f inet 2>/dev/null | detect_route_overlaps)"
+  if [ -n "$overlaps" ]; then
+    emit_fact overlay route_overlap yes "netstat -rn -f inet"
+    echo "route_overlap=$(printf '%s' "$overlaps" | tr '\n' ' ' | sed 's/[[:space:]]*$//')" >> "$OUT"
+  else
+    emit_fact overlay route_overlap no "netstat -rn -f inet"
+    echo "route_overlap=none" >> "$OUT"
+  fi
+
+  # Путь браузера через системный прокси.
+  if [ -n "$sel" ] && [ "$in_exc" = "no" ]; then
+    run_proxy_e2e_probe "$probe_domain" "$proxy_url"
+  elif [ -n "$sel" ]; then
+    echo "proxy_probe: skipped=yes reason=domain_in_exceptions" >> "$OUT"
+  fi
+
+  direct_verdict="${E2E_VERDICT:-not_run}"
+  suffix="$(printf '%s' "$domain" | awk -F. '{ if (NF > 2) print "*." $(NF-1) "." $NF; else print $0 }')"
+  svc_list="$(printf '%s' "${PROXY_SERVICES:-}" | head -1)"
+  bypass_cmd="networksetup -setproxybypassdomains \"${svc_list:-<$(tx "service" "сервис")>}\""
+  while IFS= read -r p; do
+    [ -n "$p" ] && bypass_cmd="$bypass_cmd \"$p\""
+  done <<< "$exceptions"
+  bypass_cmd="$bypass_cmd \"$suffix\""
+
+  if [ -n "$sel" ] && [ "$in_exc" = "no" ] && printf '%s' "${target_iface:-}" | grep -q '^utun'; then
+    emit_fact overlay proxy_captures_vpn_target yes "scutil --proxy + route"
+  fi
+
+  if [ -z "$sel" ]; then
+    if [ -n "$pac_url" ]; then
+      add_note "$(tx "Proxy auto-configuration (PAC) is enabled: $pac_url. The browser path depends on the PAC script; the script does not evaluate it. Check manually whether $domain goes DIRECT in it." "Включена автонастройка прокси (PAC): $pac_url. Путь браузера зависит от PAC-скрипта, скрипт его не вычисляет — проверьте вручную, что $domain в нём идёт DIRECT.")"
+    fi
+  elif [ "$in_exc" = "yes" ]; then
+    add_note "$(tx "System proxy $endpoint ($owner_desc) is enabled, but $domain is in its exceptions: browsers go directly" "Включён системный прокси $endpoint ($owner_desc), но $domain в его исключениях — браузеры идут напрямую")"
+  elif [ "$PROXY_E2E_VERDICT" = "PASS" ]; then
+    add_note "$(tx "Browsers reach $domain through the system proxy $endpoint ($owner_desc): this path works" "Браузеры ходят на $domain через системный прокси $endpoint ($owner_desc) — этот путь работает")"
+  elif [ "$direct_verdict" = "PASS" ] && has_fact overlay proxy_captures_vpn_target yes; then
+    emit_fact overlay proxy_tunnel_overlay yes "direct PASS + proxy FAIL"
+    add_cause "$(tx "Tunnel overlay: $domain ($target_ip) is reachable only through tunnel $target_iface${target_owner:+ ($target_owner)}, but browsers send requests to the system proxy $endpoint ($owner_desc), which takes them past this tunnel. Directly (ping/host/curl) the host opens, through the proxy it does not ($(fact_value overlay proxy_probe_note)). Fix: in the proxy client add a direct rule for the domain ${suffix} (a rule by domain, not only by IP), or add it to the proxy exceptions: $bypass_cmd (the client may overwrite this on reconnect), or turn off the system proxy of that client while working with the VPN." "Наложение туннелей: $domain ($target_ip) доступен только через туннель $target_iface${target_owner:+ ($target_owner)}, но браузеры отправляют запросы в системный прокси $endpoint ($owner_desc), и он уводит их мимо этого туннеля. Напрямую (ping/host/curl) хост открывается, через прокси — нет ($(fact_value overlay proxy_probe_note)). Решение: в клиенте прокси добавить правило direct для домена ${suffix} (правило по домену, а не только по IP), либо внести его в исключения прокси: $bypass_cmd (клиент может перезаписать это при переподключении), либо выключить системный прокси этого клиента на время работы с VPN.")"
+  elif [ "$direct_verdict" = "PASS" ]; then
+    add_cause "$(tx "System proxy $endpoint ($owner_desc) does not pass https://$domain ($(fact_value overlay proxy_probe_note)), while directly the host works: browsers will not open it. Add the domain to the proxy exceptions or a direct rule in the client: $bypass_cmd" "Системный прокси $endpoint ($owner_desc) не пропускает https://$domain ($(fact_value overlay proxy_probe_note)), а напрямую хост работает — браузеры его не откроют. Добавьте домен в исключения прокси или правило direct в клиенте: $bypass_cmd")"
+  else
+    add_cause "$(tx "System proxy is enabled: $endpoint ($owner_desc); via the proxy: $PROXY_E2E_VERDICT" "Системный прокси включен: $endpoint ($owner_desc); через прокси: $PROXY_E2E_VERDICT")"
+  fi
+  echo "proxy_tunnel_overlay=$(has_fact overlay proxy_tunnel_overlay yes && echo yes || echo no)" >> "$OUT"
+  run_tunnel_arbitration "$domain" "${target_ip:-}" "${target_iface:-}"
+}
+
+proxy_partial_status() {
+  tx "TEST PARTIALLY PASSED: the host is reachable directly (ping/host/curl), but not through the system proxy ${PROXY_ENDPOINT:-} used by browsers" "ТЕСТ ЧАСТИЧНО ПРОЙДЕН: напрямую (ping/host/curl) хост доступен, но не через системный прокси ${PROXY_ENDPOINT:-}, которым пользуются браузеры"
 }
 
 render_dual_mode_sections() {
@@ -1088,6 +1708,27 @@ render_dual_mode_sections() {
     MOST_LIKELY_LAYER="dns"
   fi
 
+  # Наложение туннелей уточняет классификацию (см. run_tunnel_overlay_check).
+  if [ "$E2E_VERDICT" = "PASS" ] && { [ "${PROXY_E2E_VERDICT:-not_run}" = "FAIL" ] || [ "${PROXY_E2E_VERDICT:-not_run}" = "DEGRADED" ]; }; then
+    if has_fact overlay proxy_tunnel_overlay yes; then
+      PRIMARY_CLASSIFICATION="tunnel_overlay_proxy_bypasses_vpn"
+      MOST_LIKELY_LAYER="overlay"
+    else
+      PRIMARY_CLASSIFICATION="system_proxy_path_issue"
+      MOST_LIKELY_LAYER="proxy"
+    fi
+  elif [ "$E2E_VERDICT" != "PASS" ] && awk -F'\t' '$2=="overlay"&&$3=="conflict"&&$4 ~ /^[^|]*\|dns\|/{f=1} END{exit !f}' "$FACTS_FILE"; then
+    PRIMARY_CLASSIFICATION="tunnel_overlay_dns_conflict"
+    MOST_LIKELY_LAYER="overlay"
+  elif [ "$E2E_VERDICT" != "PASS" ] && has_fact overlay dns_route_mismatch yes; then
+    if has_fact overlay dns_route_mismatch_kind other_tunnel; then
+      PRIMARY_CLASSIFICATION="tunnel_overlay_route_conflict"
+    else
+      PRIMARY_CLASSIFICATION="vpn_route_missing"
+    fi
+    MOST_LIKELY_LAYER="overlay"
+  fi
+
   if [ "$dominant_failure" = "NXDOMAIN" ] && [ "$e2e_resolve" = "ok" ] && [ "$TEST_DOMAIN_QUERY" != "$TEST_DOMAIN" ]; then
     emit_fact resolver idn_dns_tool_mismatch yes "dual-mode inference"
     add_cause "$(tx "DNS tools returned NXDOMAIN but the e2e resolve succeeded: possible IDN/resolver mismatch (query=$TEST_DOMAIN_QUERY)" "DNS-инструменты дали NXDOMAIN, но e2e resolve успешен: возможен mismatch IDN/резолвера (query=$TEST_DOMAIN_QUERY)")"
@@ -1143,12 +1784,22 @@ render_dual_mode_sections() {
   echo "verdict=$E2E_VERDICT" >> "$OUT"
   echo "note=$(awk -F'\t' '$2=="e2e"&&$3=="note"{v=$4} END{if(v=="") v="not_run"; print v}' "$FACTS_FILE")" >> "$OUT"
 
+  echo -e "\n>> PROXY_E2E_RESULT" >> "$OUT"
+  echo "system_proxy=${PROXY_ENDPOINT:-none}" >> "$OUT"
+  echo "verdict=${PROXY_E2E_VERDICT:-not_run}" >> "$OUT"
+  echo "note=$(fact_value overlay proxy_probe_note not_run)" >> "$OUT"
+  echo "proxy_tunnel_overlay=$(has_fact overlay proxy_tunnel_overlay yes && echo yes || echo no)" >> "$OUT"
+  echo "dns_route_mismatch=$(fact_value overlay dns_route_mismatch no)" >> "$OUT"
+
   echo -e "\n>> PRIMARY_CLASSIFICATION" >> "$OUT"
   echo "DNS_ONLY_VERDICT=$DNS_ONLY_VERDICT" >> "$OUT"
   echo "E2E_VERDICT=$E2E_VERDICT" >> "$OUT"
+  echo "PROXY_E2E_VERDICT=${PROXY_E2E_VERDICT:-not_run}" >> "$OUT"
   echo "PRIMARY_CLASSIFICATION=$PRIMARY_CLASSIFICATION" >> "$OUT"
   echo "MOST_LIKELY_LAYER=$MOST_LIKELY_LAYER" >> "$OUT"
-  if [ "$DNS_ONLY_VERDICT" = "PASS" ] && [ "$E2E_VERDICT" = "PASS" ]; then
+  if [ "$E2E_VERDICT" = "PASS" ] && { [ "${PROXY_E2E_VERDICT:-not_run}" = "FAIL" ] || [ "${PROXY_E2E_VERDICT:-not_run}" = "DEGRADED" ]; }; then
+    human_status="$(proxy_partial_status)"
+  elif [ "$DNS_ONLY_VERDICT" = "PASS" ] && [ "$E2E_VERDICT" = "PASS" ]; then
     human_status="$(tx "TEST PASSED: the host is reachable, TLS and HTTP are fine" "ТЕСТ УСПЕШНО ПРОЙДЕН: хост доступен, TLS и HTTP в норме")"
   elif [ "$DNS_ONLY_VERDICT" = "PASS" ] && [ "$host_reachable" = "yes" ] && [ "$tls_trust_ok" = "no" ]; then
     human_status="$(tx "TEST PARTIALLY PASSED: the host is reachable, but the TLS certificate failed the trust check" "ТЕСТ ЧАСТИЧНО ПРОЙДЕН: хост доступен, но TLS сертификат не прошел проверку доверия")"
@@ -1483,9 +2134,27 @@ classify_external_probe_for_internal_domain() {
     && has_fact resolver system_resolver_ok yes && system_resolver_ips_all_private; then
     emit_fact external internal_domain_expected yes "system resolver private-only + external fail"
     add_note "$(tx "Independent external resolvers do not know $TEST_DOMAIN while the system resolver returns only private addresses ($(system_resolver_ips)): this is an internal domain, so a failure from outside is expected" "Независимые внешние резолверы не знают $TEST_DOMAIN, а системный резолвер отдаёт только приватные адреса ($(system_resolver_ips)) — это внутренний домен, отказ снаружи ожидаем")"
+  elif has_fact external probe_skipped no && has_fact external any_ok no && has_fact external all_timeout no \
+    && has_fact resolver system_resolver_ok no && configured_dns_ips_all_private; then
+    # Системный резолвер не ответил, но один из DNS-серверов системы (обычно VPN)
+    # домен знает и отдаёт только приватные адреса: домен внутренний, а проблема —
+    # в том, какой DNS спрашивается (см. TUNNEL_ARBITRATION), а не «блокировка снаружи».
+    emit_fact external internal_domain_expected yes "configured DNS private-only + external fail"
   else
     emit_fact external internal_domain_expected no "system resolver private-only + external fail"
   fi
+}
+
+configured_dns_ips_all_private() {
+  # Все адреса, которые вернули DNS-серверы из конфигурации системы, приватные (и такие есть).
+  local ips ip
+  ips="$(awk -F'\t' '$2=="resolver"&&$3=="dns_server_probe"&&$4 ~ /result=ok/{v=$4; sub(/.*;ips=/,"",v); sub(/;.*/,"",v); gsub(/,/," ",v); print v}' "$FACTS_FILE")"
+  [ -n "$(printf '%s' "$ips" | tr -d ' -')" ] || return 1
+  for ip in $ips; do
+    [ "$ip" = "-" ] && continue
+    ip_is_private "$ip" || return 1
+  done
+  return 0
 }
 
 capture_dns_traffic() {
@@ -1531,8 +2200,9 @@ confidence_label() {
 }
 
 build_hypotheses() {
-  local score_resolver=0 score_route=0 score_interceptor=0 score_policy=0 score_external=0 score_dpi=0
-  local ev_resolver=() ev_route=() ev_interceptor=() ev_policy=() ev_external=() ev_dpi=()
+  local score_resolver=0 score_route=0 score_interceptor=0 score_policy=0 score_external=0 score_dpi=0 score_overlay=0
+  local ev_resolver=() ev_route=() ev_interceptor=() ev_policy=() ev_external=() ev_dpi=() ev_overlay=()
+  local ov_proxy ov_proxy_owner ov_iface ov_dns_iface ov_count
   local dpi_titles dpi_redirects dpi_stop
   local cross_mismatch_count cross_private_suspect_count
   cross_mismatch_count="$(awk -F'\t' '$2=="resolver"&&$3=="cross_mismatch_count"{v=$4} END{if(v=="") v=0; print v}' "$FACTS_FILE")"
@@ -1580,7 +2250,7 @@ build_hypotheses() {
     ev_route+=("$(tx "DNS servers respond directly but the system resolver fails" "DNS серверы отвечают напрямую, но системный резолвер падает")")
   fi
 
-  if has_fact interceptor local_dns_listener_present yes; then
+  if has_fact interceptor local_dns_listener_in_use yes; then
     score_interceptor=$((score_interceptor + 40))
     ev_interceptor+=("$(tx "a local process listens on DNS port 53" "локальный процесс слушает DNS порт 53")")
   fi
@@ -1592,7 +2262,7 @@ build_hypotheses() {
     score_interceptor=$((score_interceptor + 20))
     ev_interceptor+=("$(tx "VPN/filtering network extensions are active" "активны network extension VPN/фильтрации")")
   fi
-  if has_fact interceptor local_dns_listener_present yes && has_fact resolver system_resolver_ok no; then
+  if has_fact interceptor local_dns_listener_in_use yes && has_fact resolver system_resolver_ok no; then
     score_interceptor=$((score_interceptor + 40))
     ev_interceptor+=("$(tx "local interceptor coincides with resolver failure" "совпадение локального перехватчика и отказа резолвера")")
   fi
@@ -1664,6 +2334,38 @@ build_hypotheses() {
   fi
   [ "$score_dpi" -gt 100 ] && score_dpi=100
 
+  # Наложение туннелей: системный прокси одного клиента и маршруты VPN другого.
+  ov_proxy="$(fact_value overlay system_proxy | cut -d'|' -f2)"
+  ov_proxy_owner="$(fact_value overlay system_proxy_owner)"
+  ov_iface="$(fact_value overlay target_route_iface)"
+  ov_dns_iface="$(fact_value overlay dns_route_iface)"
+  if has_fact overlay proxy_captures_vpn_target yes; then
+    score_overlay=$((score_overlay + 40))
+    ev_overlay+=("$(tx "system proxy $ov_proxy (${ov_proxy_owner:-?}) takes browser traffic, while the target address is routed into tunnel $ov_iface" "системный прокси $ov_proxy (${ov_proxy_owner:-?}) забирает трафик браузеров, а целевой адрес маршрутизируется в туннель $ov_iface")")
+  fi
+  if has_fact e2e verdict PASS && { has_fact overlay proxy_probe_verdict FAIL || has_fact overlay proxy_probe_verdict DEGRADED; }; then
+    score_overlay=$((score_overlay + 45))
+    ev_overlay+=("$(tx "directly the host opens, through the system proxy it does not ($(fact_value overlay proxy_probe_note))" "напрямую хост открывается, через системный прокси — нет ($(fact_value overlay proxy_probe_note))")")
+  fi
+  if has_fact overlay dns_route_mismatch yes; then
+    score_overlay=$((score_overlay + 50))
+    ev_overlay+=("$(tx "the name is resolved by the DNS of tunnel $ov_dns_iface, but traffic to the address goes via $ov_iface" "имя резолвит DNS туннеля $ov_dns_iface, а трафик к адресу уходит через $ov_iface")")
+  fi
+  if awk -F'\t' '$2=="overlay"&&$3=="conflict"&&$4 ~ /^[^|]*\|dns\|/{f=1} END{exit !f}' "$FACTS_FILE"; then
+    score_overlay=$((score_overlay + 60))
+    ev_overlay+=("$(tx "the DNS of another tunnel ($(awk -F'\t' '$2=="overlay"&&$3=="conflict"&&$4 ~ /\|dns\|/{split($4,p,"|"); print p[1] " " p[3]; exit}' "$FACTS_FILE")) stands first in the resolver order and does not know the domain, while the needed tunnel's DNS does" "DNS другого туннеля ($(awk -F'\t' '$2=="overlay"&&$3=="conflict"&&$4 ~ /\|dns\|/{split($4,p,"|"); print p[1] " " p[3]; exit}' "$FACTS_FILE")) стоит первым в порядке резолверов и не знает домен, а DNS нужного туннеля знает")")
+  fi
+  if [ "$score_overlay" -gt 0 ] && has_fact overlay route_overlap yes; then
+    score_overlay=$((score_overlay + 15))
+    ev_overlay+=("$(tx "identical routes on several interfaces including utun" "одинаковые маршруты на нескольких интерфейсах, включая utun")")
+  fi
+  if [ "$score_overlay" -gt 0 ] && has_fact overlay multiple_interceptors; then
+    ov_count="$(fact_value overlay multiple_interceptors)"
+    score_overlay=$((score_overlay + 10))
+    ev_overlay+=("$(tx "$ov_count tunnels/proxies are active at the same time" "одновременно активны туннели/прокси: $ov_count шт.")")
+  fi
+  [ "$score_overlay" -gt 100 ] && score_overlay=100
+
   if [ "$score_resolver" -gt 0 ]; then
     add_hypothesis "$score_resolver" "resolver" \
       "$(tx "Problem at the DNS configuration/resolver level" "Проблема на уровне DNS конфигурации/резолвера")" \
@@ -1700,6 +2402,13 @@ build_hypotheses() {
       "$(join_by_semicolon "${ev_dpi[@]}")" \
       "$(tx "TCP 80/443 to resources behind the VPN (and some external ones) hangs until timeout although DNS is fine" "TCP 80/443 к ресурсам за VPN (и часть внешних) зависает до таймаута, хотя DNS в порядке")" \
       "$(tx "${dpi_stop:-sudo pfctl -a '<anchor>' -sr and stop the software that loaded the anchor}; then repeat the test" "${dpi_stop:-sudo pfctl -a '<анкер>' -sr и остановить ПО, загрузившее анкер}; затем повторить тест")"
+  fi
+  if [ "$score_overlay" -gt 0 ]; then
+    add_hypothesis "$score_overlay" "overlay" \
+      "$(tx "Tunnel overlay: two VPN/proxy clients compete for the same traffic" "Наложение туннелей: два VPN/прокси-клиента делят один и тот же трафик")" \
+      "$(join_by_semicolon "${ev_overlay[@]}")" \
+      "$(tx "ping/host work, but the site does not open in the browser (or vice versa)" "ping/host работают, а в браузере сайт не открывается (или наоборот)")" \
+      "$(tx "keep: $(fact_value overlay keep n/a); fix: $(fact_value overlay fix "keep only one client connected")" "оставить: $(fact_value overlay keep n/a); исправить: $(fact_value overlay fix "оставить подключённым один клиент")")"
   fi
   if [ "$score_external" -gt 0 ]; then
     add_hypothesis "$score_external" "external" \
@@ -1748,6 +2457,32 @@ render_evidence_sections() {
       echo "$symptom | $evidence | $layer | $confidence/$score | $impact | $next" >> "$OUT"
     done <<< "$sorted"
   fi
+}
+
+print_tunnel_roles() {
+  # Консольный блок «Туннели и прокси»: роль каждого для проверяемого домена.
+  # Показываем, когда сторон больше одной или найден конфликт.
+  local roles count name role owner reason why
+  roles="$(awk -F'\t' '$2=="overlay"&&$3=="tunnel_role"{print $4}' "$FACTS_FILE")"
+  count="$(printf '%s\n' "$roles" | awk 'NF{c++} END{print c+0}')"
+  if [ "$count" -lt 2 ] && ! has_fact overlay arbitration_conflict yes; then
+    return 0
+  fi
+  title "$(tx "Tunnels and proxies for $TEST_DOMAIN" "Туннели и прокси для $TEST_DOMAIN")"
+  while IFS='|' read -r name role owner reason; do
+    [ -z "${name:-}" ] && continue
+    why=""
+    case "$reason" in
+      *dns*) why="$(tx "its DNS is asked first and does not know the domain" "его DNS спрашивается первым и не знает домен")" ;;
+      *route*) why="$(tx "takes the traffic to the address" "забирает трафик к адресу")" ;;
+      *proxy*) why="$(tx "browsers send requests to it, it takes them past the VPN" "браузеры отправляют запросы в него, он уводит их мимо VPN")" ;;
+    esac
+    case "$role" in
+      needed) ok "$(tx "keep" "оставить"): $name${owner:+ — $owner}" ;;
+      conflict) fail "$(tx "conflicts" "мешает"): $name${owner:+ — $owner}${why:+ ($why)}" ;;
+      *) info "$(tx "does not affect this domain" "не влияет на этот домен"): $name${owner:+ — $owner}" ;;
+    esac
+  done <<< "$roles"
 }
 
 TEST_DOMAIN=""
@@ -1900,7 +2635,13 @@ echo "$(tx ">> scutil --dns (DNS settings)" ">> scutil --dns (DNS настрой
 SCUTIL_DNS_RAW="$(scutil --dns 2>&1 || true)"
 printf '%s\n' "$SCUTIL_DNS_RAW" >> "$OUT"
 echo -e "$(tx "\n>> scutil --proxy (proxy)" "\n>> scutil --proxy (прокси)")" >> "$OUT"
-scutil --proxy >> "$OUT" 2>&1
+SCUTIL_PROXY_RAW="$(scutil --proxy 2>&1 || true)"
+printf '%s\n' "$SCUTIL_PROXY_RAW" >> "$OUT"
+# Порты локальных системных прокси (127.0.0.1:10809 и т.п.) — их слушателей ищем на шаге 8.
+SYSTEM_PROXY_LOCAL_PORTS="$(printf '%s\n' "$SCUTIL_PROXY_RAW" | parse_scutil_proxy | awk -F'|' '($1=="http"||$1=="https"||$1=="socks") && ($2 ~ /^127\./ || $2=="localhost" || $2=="::1"){print $3}' | sort -u)"
+PROXY_E2E_VERDICT="not_run"
+PROXY_ENDPOINT=""
+PROXY_SERVICES=""
 SCUTIL_NS_COUNT="$(printf '%s\n' "$SCUTIL_DNS_RAW" | awk '/nameserver\[[0-9]+\]/{c++} END{print c+0}')"
 emit_fact resolver nameserver_count "$SCUTIL_NS_COUNT" "scutil --dns"
 
@@ -2019,7 +2760,11 @@ say_step_detail "$(tx "Checking TCP LISTEN and UDP sockets on DNS/Proxy ports" "
 echo -e "$(tx "\n>> /dev/pf users" "\n>> /dev/pf пользователи")" >> "$OUT"
 run_sudo lsof /dev/pf 2>/dev/null | head -10 >> "$OUT"
 echo -e "$(tx "\n>> Proxy/DNS TCP ports (LISTEN)" "\n>> Прокси/DNS TCP порты (LISTEN)")" >> "$OUT"
-run_sudo lsof -nP -sTCP:LISTEN -iTCP:53 -iTCP:5353 -iTCP:1080 -iTCP:8080 -iTCP:40000-50000 2>/dev/null >> "$OUT"
+LSOF_PROXY_PORT_ARGS=()
+for _port in $SYSTEM_PROXY_LOCAL_PORTS; do
+  LSOF_PROXY_PORT_ARGS+=("-iTCP:$_port")
+done
+run_sudo lsof -nP -sTCP:LISTEN -iTCP:53 -iTCP:5353 -iTCP:1080 -iTCP:8080 -iTCP:40000-50000 ${LSOF_PROXY_PORT_ARGS[@]+"${LSOF_PROXY_PORT_ARGS[@]}"} 2>/dev/null >> "$OUT"
 echo -e "$(tx "\n>> DNS UDP sockets" "\n>> DNS UDP сокеты")" >> "$OUT"
 run_sudo lsof -nP -iUDP:53 -iUDP:5353 -iUDP:5355 2>/dev/null >> "$OUT"
 
@@ -2037,6 +2782,10 @@ while IFS= read -r svc; do
   networksetup -getsecurewebproxy "$svc" >> "$OUT" 2>&1
   networksetup -getautoproxyurl "$svc" >> "$OUT" 2>&1
   networksetup -getproxybypassdomains "$svc" >> "$OUT" 2>&1
+  if { networksetup -getsecurewebproxy "$svc" 2>/dev/null; networksetup -getsocksfirewallproxy "$svc" 2>/dev/null; } | grep -q '^Enabled: Yes'; then
+    PROXY_SERVICES="${PROXY_SERVICES:+$PROXY_SERVICES
+}$svc"
+  fi
 done < <(networksetup -listallnetworkservices 2>/dev/null | sed '1d')
 
 say_step "$(tx "10/12 DNS resolver and network extension logs" "10/12 Логи DNS резолвера и сетевых расширений")"
@@ -2283,6 +3032,7 @@ say_step "$(tx "12/12 Heuristics, scoped probe and final classification" "12/12 
 say_step_detail "$(tx "Applying cause heuristics (proxy/pf/hosts/resolver/utun)" "Применяем эвристики causes (proxy/pf/hosts/resolver/utun)")"
 say_step_detail "$(tx "SCUTIL_SCOPED_NS_PROBE: checking the domain via scoped nameservers" "SCUTIL_SCOPED_NS_PROBE: проверка домена по scoped nameserver")"
 say_step_detail "E2E curl probe: resolve/connect/tls/http"
+say_step_detail "$(tx "Tunnel overlay: system proxy vs VPN routes, utun owners, browser path via the proxy" "Наложение туннелей: системный прокси vs VPN-маршруты, владельцы utun, путь браузера через прокси")"
 say_step_detail "$(tx "Building DNS_ONLY_RESULT, E2E_RESULT, PRIMARY_CLASSIFICATION and EVIDENCE_MATRIX" "Формируем DNS_ONLY_RESULT, E2E_RESULT, PRIMARY_CLASSIFICATION и EVIDENCE_MATRIX")"
 # 12. Эвристика: возможные причины проблем с DNS
 if ! printf '%s\n' "$SCUTIL_DNS_RAW" | grep -q "nameserver\\["; then
@@ -2292,8 +3042,9 @@ else
   emit_fact resolver nameserver_missing no "scutil --dns"
 fi
 
-if scutil --proxy | grep -Eq "HTTPEnable : 1|HTTPSEnable : 1|SOCKSEnable : 1|ProxyAutoConfigEnable : 1"; then
-  add_cause "$(tx "System proxy is enabled (scutil --proxy)" "Системный прокси включен (scutil --proxy)")"
+# Сама причина/заметка про прокси формируется в run_tunnel_overlay_check: она
+# зависит от того, проходит ли через прокси запрос к домену (путь браузера).
+if printf '%s\n' "$SCUTIL_PROXY_RAW" | grep -Eq "HTTPEnable : 1|HTTPSEnable : 1|SOCKSEnable : 1|ProxyAutoConfigEnable : 1"; then
   emit_fact interceptor system_proxy_enabled yes "scutil --proxy"
 else
   emit_fact interceptor system_proxy_enabled no "scutil --proxy"
@@ -2313,8 +3064,18 @@ DNS_LISTEN="$({
   run_sudo lsof -nP -iUDP:53 2>/dev/null | awk 'NR>1 {print $1}'
 } | sort -u | grep -v mDNSResponder || true)"
 if [ -n "$DNS_LISTEN" ]; then
-  add_cause "$(tx "Local processes listen on port 53: $DNS_LISTEN" "Локальные процессы слушают 53 порт: $DNS_LISTEN")"
   emit_fact interceptor local_dns_listener_present yes "lsof :53"
+  # Слушатель :53 перехватывает DNS, только если система на него указывает
+  # (nameserver 127.x/::1) или PF заворачивает на него трафик. Иначе это,
+  # например, проброс порта limactl/docker, к системному DNS отношения не имеющий.
+  if printf '%s\n' "$SCUTIL_DNS_RAW" | awk '/nameserver\[[0-9]+\]/{print $3}' | grep -Eq '^(127\.|::1$|0\.0\.0\.0$)' \
+    || has_fact policy pf_traffic_redirect yes; then
+    emit_fact interceptor local_dns_listener_in_use yes "lsof :53 + scutil nameserver"
+    add_cause "$(tx "Local processes listen on port 53 and the system DNS points to them: $DNS_LISTEN" "Локальные процессы слушают 53 порт, и системный DNS указывает на них: $DNS_LISTEN")"
+  else
+    emit_fact interceptor local_dns_listener_in_use no "lsof :53 + scutil nameserver"
+    add_note "$(tx "Port 53 is held by $(printf '%s' "$DNS_LISTEN" | tr '\n' ' ')but the system DNS does not point to it: this does not affect name resolution (typically port forwarding of lima/docker)" "Порт 53 занят: $(printf '%s' "$DNS_LISTEN" | tr '\n' ' ')— но системный DNS на него не указывает, на резолвинг это не влияет (обычно проброс порта lima/docker)")"
+  fi
   while IFS= read -r p; do
     [ -z "$p" ] && continue
     emit_fact interceptor local_dns_listener_process "$p" "lsof :53"
@@ -2323,7 +3084,7 @@ else
   emit_fact interceptor local_dns_listener_present no "lsof :53"
 fi
 
-if [ -d /etc/resolver ] && ls /etc/resolver >/dev/null 2>&1; then
+if [ -d /etc/resolver ] && [ -n "$(find /etc/resolver -maxdepth 1 -type f 2>/dev/null | head -1)" ]; then
   add_cause "$(tx "Custom resolver files exist in /etc/resolver" "Есть кастомные resolver-файлы в /etc/resolver")"
   echo -e "$(tx "\n>> /etc/resolver (files)" "\n>> /etc/resolver (файлы)")" >> "$OUT"
   ls -la /etc/resolver >> "$OUT" 2>&1
@@ -2392,6 +3153,7 @@ run_external_dns_probes "$TEST_DOMAIN_QUERY"
 classify_external_probe_for_internal_domain
 run_cross_resolver_consistency_check
 run_e2e_curl_probe "$TEST_DOMAIN" "$TEST_DOMAIN_QUERY"
+run_tunnel_overlay_check "$TEST_DOMAIN" "$TEST_DOMAIN_QUERY"
 render_dual_mode_sections
 render_evidence_sections
 
@@ -2419,13 +3181,28 @@ fi
 flush_step_details
 
 title "$(tx "Check result" "Результат проверки")"
-if [ "$DNS_ONLY_VERDICT" = "PASS" ] && [ "$E2E_VERDICT" = "PASS" ]; then
+if [ "$E2E_VERDICT" = "PASS" ] && { [ "$PROXY_E2E_VERDICT" = "FAIL" ] || [ "$PROXY_E2E_VERDICT" = "DEGRADED" ]; }; then
+  printf '  %s%s! %s%s\n' "$BOLD" "$YELLOW" "$(proxy_partial_status)" "$RESET"
+elif [ "$DNS_ONLY_VERDICT" = "PASS" ] && [ "$E2E_VERDICT" = "PASS" ]; then
   printf '  %s%s✓ %s%s\n' "$BOLD" "$GREEN" "$(tx "TEST PASSED: the host is reachable, TLS and HTTP are fine" "ТЕСТ УСПЕШНО ПРОЙДЕН: хост доступен, TLS и HTTP в норме")" "$RESET"
 elif [ "$DNS_ONLY_VERDICT" = "PASS" ] && [ "$PRIMARY_CLASSIFICATION" = "tls_certificate_or_trust_issue" ]; then
   printf '  %s%s! %s%s\n' "$BOLD" "$YELLOW" "$(tx "TEST PARTIALLY PASSED: the host is reachable, but the TLS certificate failed the trust check" "ТЕСТ ЧАСТИЧНО ПРОЙДЕН: хост доступен, но TLS сертификат не прошел проверку доверия")" "$RESET"
 else
   printf '  %s%s✗ %s%s\n' "$BOLD" "$RED" "$(tx "TEST FAILED: there are problems with reachability, resolving or TLS" "ТЕСТ НЕ ПРОЙДЕН: есть проблемы с доступностью, резолвингом или TLS")" "$RESET"
 fi
+if [ "$PROXY_E2E_VERDICT" != "not_run" ]; then
+  if [ "$E2E_VERDICT" = "PASS" ]; then
+    ok "$(tx "Directly (ping, host, curl, apps without a proxy): the host opens" "Напрямую (ping, host, curl, приложения без прокси): хост открывается")"
+  else
+    fail "$(tx "Directly (ping, host, curl, apps without a proxy): the host does not open" "Напрямую (ping, host, curl, приложения без прокси): хост не открывается")"
+  fi
+  if [ "$PROXY_E2E_VERDICT" = "PASS" ]; then
+    ok "$(tx "Through the system proxy $PROXY_ENDPOINT (browsers): the host opens" "Через системный прокси $PROXY_ENDPOINT (браузеры): хост открывается")"
+  else
+    fail "$(tx "Through the system proxy $PROXY_ENDPOINT (browsers): the host does not open" "Через системный прокси $PROXY_ENDPOINT (браузеры): хост не открывается")"
+  fi
+fi
+print_tunnel_roles
 if [ "${#CAUSES[@]}" -eq 0 ]; then
   ok "$(tx "No obvious DNS problems found by the heuristics." "Не найдено явных проблем с DNS по эвристике.")"
 else
