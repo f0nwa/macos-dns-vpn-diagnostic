@@ -51,6 +51,7 @@ def build_block(catalogs: dict[str, dict[str, str]]) -> str:
         "# Автосгенерировано scripts/build-i18n.py из locales/*.tsv. Не редактируйте вручную.",
     ]
     for lang in LANGS:
+        lines.append("# shellcheck disable=SC2088")
         lines.append(f"i18n_{lang}() {{")
         lines.append('  case "$1" in')
         for key, val in catalogs[lang].items():

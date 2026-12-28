@@ -13,12 +13,12 @@ LANG_UI=en
 detect_lang() {
   local first="" home=""
   case "${DNS_DIAG_LANG:-}" in
-    ru*|RU*) LANG_UI=ru; return 0 ;;
-    en*|EN*) LANG_UI=en; return 0 ;;
-    zh*|ZH*) LANG_UI=zh; return 0 ;;
-    tr*|TR*) LANG_UI=tr; return 0 ;;
-    es*|ES*) LANG_UI=es; return 0 ;;
-    de*|DE*) LANG_UI=de; return 0 ;;
+    ru*|RU*) LANG_UI="ru"; return 0 ;;
+    en*|EN*) LANG_UI="en"; return 0 ;;
+    zh*|ZH*) LANG_UI="zh"; return 0 ;;
+    tr*|TR*) LANG_UI="tr"; return 0 ;;
+    es*|ES*) LANG_UI="es"; return 0 ;;
+    de*|DE*) LANG_UI="de"; return 0 ;;
   esac
   # Под sudo `defaults -g` прочитал бы настройки root: берём настройки реального пользователя.
   if [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != "root" ]; then
@@ -31,12 +31,12 @@ detect_lang() {
   [ -n "$first" ] || first="${LC_ALL:-${LANG:-}}"
   first="$(printf '%s' "$first" | tr -d ' "' | tr '[:upper:]' '[:lower:]')"
   case "$first" in
-    ru*) LANG_UI=ru ;;
-    zh*) LANG_UI=zh ;;
-    tr*) LANG_UI=tr ;;
-    es*) LANG_UI=es ;;
-    de*) LANG_UI=de ;;
-    *) LANG_UI=en ;;
+    ru*) LANG_UI="ru" ;;
+    zh*) LANG_UI="zh" ;;
+    tr*) LANG_UI="tr" ;;
+    es*) LANG_UI="es" ;;
+    de*) LANG_UI="de" ;;
+    *) LANG_UI="en" ;;
   esac
 }
 tx() {
@@ -45,6 +45,7 @@ tx() {
 I18N_TPL=""
 # >>> I18N_CATALOG_BEGIN
 # Автосгенерировано scripts/build-i18n.py из locales/*.tsv. Не редактируйте вручную.
+# shellcheck disable=SC2088
 i18n_en() {
   case "$1" in
     m001) I18N_TPL='Unknown argument: %s (see --help)' ;;
@@ -354,6 +355,7 @@ i18n_en() {
     *) I18N_TPL="" ;;
   esac
 }
+# shellcheck disable=SC2088
 i18n_ru() {
   case "$1" in
     m001) I18N_TPL='Неизвестный аргумент: %s (см. --help)' ;;
@@ -663,6 +665,7 @@ i18n_ru() {
     *) I18N_TPL="" ;;
   esac
 }
+# shellcheck disable=SC2088
 i18n_zh() {
   case "$1" in
     m001) I18N_TPL='未知参数：%s（请查看 --help）' ;;
@@ -972,6 +975,7 @@ i18n_zh() {
     *) I18N_TPL="" ;;
   esac
 }
+# shellcheck disable=SC2088
 i18n_tr() {
   case "$1" in
     m001) I18N_TPL='Bilinmeyen argüman: %s (bkz. --help)' ;;
@@ -1281,6 +1285,7 @@ i18n_tr() {
     *) I18N_TPL="" ;;
   esac
 }
+# shellcheck disable=SC2088
 i18n_es() {
   case "$1" in
     m001) I18N_TPL='Argumento desconocido: %s (consulta --help)' ;;
@@ -1590,6 +1595,7 @@ i18n_es() {
     *) I18N_TPL="" ;;
   esac
 }
+# shellcheck disable=SC2088
 i18n_de() {
   case "$1" in
     m001) I18N_TPL='Unbekanntes Argument: %s (siehe --help)' ;;
