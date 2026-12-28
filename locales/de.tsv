@@ -1,0 +1,304 @@
+m001	Unbekanntes Argument: %s (siehe --help)
+m002	Integritätsprüfung fehlgeschlagen. Abbruch (--verify-integrity).
+m003	Integritätsprüfung bestanden (checksums.txt).
+m004	scripts/integrity-lib.sh wurde neben dem Skript nicht gefunden: --verify-integrity ist in diesem Ausführungsmodus nicht verfügbar (z. B. bei curl | bash).
+m005	Administratorrechte erforderlich
+m006	Sie werden nun nach dem lokalen Passwort Ihres macOS-Benutzerkontos gefragt (dem Passwort, mit dem Sie sich anmelden).
+m007	Zeichen werden bei der Eingabe nicht angezeigt, das ist normal. Drücken Sie anschließend Enter.
+m008	Mac-Kontopasswort: 
+m009	sudo-Sitzung konnte nicht vorab eingerichtet werden. Während der Diagnose werden Sie möglicherweise erneut nach dem Passwort gefragt.
+m010	ja (automatisch, --yes)
+m011	Bitte antworten Sie mit y oder n.
+m012	DNS-Server %s löst %s (A) nicht auf: %s
+m013	%s wird nur über das VPN (utun) aufgelöst; andere DNS-Server kennen sie nicht: erwartbar bei Split-DNS: %s
+m014	DNS-Server kennen %s nicht (NXDOMAIN/NODATA), aber der System-Resolver löst sie auf: erwartbar bei Split-DNS: %s
+m015	Elternprozess
+m016	das Übernehmen von DNS-Servern aus diesem VPN in dessen Profil deaktivieren (OpenVPN: pull-filter ignore "dhcp-option DNS") oder den Administrator bitten, DNS nur für eigene Domains zu pushen
+m017	die Zeile DNS = aus dem Abschnitt [Interface] des Tunnels entfernen
+m018	tailscale set --accept-dns=false
+m019	DNS-Abfangen / fake-ip im Client deaktivieren oder eine Direct-DNS-Regel für die Domain hinzufügen
+m020	eine Direct-Regel für die Domain und die privaten Netze (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16) im Client-Routing hinzufügen
+m021	dieses Netz aus dem Tunnel ausschließen (Split Tunneling) oder nicht den gesamten Traffic darüber leiten
+m022	Split Tunneling / Split-DNS darin nur für die eigenen Netze konfigurieren
+m023	 (der Resolver wird diesem Tunnel indirekt zugeordnet: es ist der einzige VPN-Tunnel ohne eigenen DNS)
+m024	System-Proxy
+m025	dem benötigten Tunnel
+m026	der benötigte Tunnel
+m027	Tunnel-Überlagerung (DNS): Der System-Resolver fragt zuerst %s von %s%s (order %s), und dieser kennt %s nicht. Der DNS von %s kennt sie, wird aber nicht erreicht. Behalten: %s. %s: während der Arbeit mit %s trennen oder %s.
+m028	unbekannt (lsof lieferte keine utun_control-Sockets)
+m029	entfernter Proxy
+m030	unbekannt (kein Prozess lauscht auf dem Port)
+m031	Tunnel-Überlagerung: %s wird vom DNS des Tunnels %s%s aufgelöst, aber der Traffic zu %s geht in einen anderen Tunnel %s%s. Trennen Sie einen der Clients oder schließen Sie dieses Netz aus dem zweiten Tunnel aus (Split Tunneling).
+m032	%s wird vom VPN-DNS (%s) aufgelöst, aber es gibt keine VPN-Route zu %s: der Traffic geht über %s am Tunnel vorbei
+m033	Dienst
+m034	Automatische Proxy-Konfiguration (PAC) ist aktiviert: %s. Der Browser-Pfad hängt vom PAC-Skript ab; das Skript wertet es nicht aus. Prüfen Sie manuell, ob %s dort über DIRECT läuft.
+m035	System-Proxy %s (%s) ist aktiviert, aber %s steht in seinen Ausnahmen: Browser verbinden sich direkt
+m036	Browser erreichen %s über den System-Proxy %s (%s): dieser Pfad funktioniert
+m037	Tunnel-Überlagerung: %s (%s) ist nur über den Tunnel %s%s erreichbar, aber Browser senden Anfragen an den System-Proxy %s (%s), der sie an diesem Tunnel vorbeileitet. Direkt (ping/host/curl) ist der Host erreichbar, über den Proxy nicht (%s). Lösung: im Proxy-Client eine Direct-Regel für die Domain %s hinzufügen (Regel nach Domain, nicht nur nach IP), oder sie zu den Proxy-Ausnahmen hinzufügen: %s (der Client kann dies beim erneuten Verbinden überschreiben), oder den System-Proxy dieses Clients während der Arbeit mit dem VPN deaktivieren.
+m038	System-Proxy %s (%s) lässt https://%s (%s) nicht durch, während der Host direkt funktioniert: Browser können ihn nicht öffnen. Fügen Sie die Domain zu den Proxy-Ausnahmen hinzu oder erstellen Sie eine Direct-Regel im Client: %s
+m039	System-Proxy ist aktiviert: %s (%s); über den Proxy: %s
+m040	TEST TEILWEISE BESTANDEN: der Host ist direkt erreichbar (ping/host/curl), aber nicht über den von Browsern genutzten System-Proxy %s
+m041	DNS-Tools gaben NXDOMAIN zurück, aber die E2E-Auflösung war erfolgreich: mögliche IDN-/Resolver-Abweichung (query=%s)
+m042	TEST BESTANDEN: der Host ist erreichbar, TLS und HTTP sind in Ordnung
+m043	TEST TEILWEISE BESTANDEN: der Host ist erreichbar, aber das TLS-Zertifikat hat die Vertrauensprüfung nicht bestanden
+m044	TEST FEHLGESCHLAGEN: es gibt Probleme mit Erreichbarkeit, Namensauflösung oder TLS
+m045	SpoofDPI (lokaler HTTP-Proxy)
+m046	brew services stop spoofdpi (und den System-Proxy auf 127.0.0.1 deaktivieren)
+m047	ByeDPI (ciadpi, lokaler SOCKS-Proxy)
+m048	ciadpi/ByeDPI stoppen und den SOCKS-Proxy aus den Netzwerkeinstellungen entfernen
+m049	Wenn Sie die Abfrage zuvor abgelehnt haben, fragt macOS nicht erneut nach. Gab es keine Abfrage, ist der Ordner durch das System geschützt. In beiden Fällen: Systemeinstellungen → Datenschutz & Sicherheit → Festplattenvollzugriff → %s aktivieren und das Skript erneut ausführen (zum Zurücksetzen früherer Entscheidungen: tccutil reset All%s)
+m050	denied: ... und %s weitere
+m051	%s; ... (%s insgesamt)
+m052	Schritt 7/12 (App-Konfigurationen): macOS verweigerte den Zugriff auf Ordner: %s. VPN-/Proxy-Konfigurationen wurden darin nicht durchsucht. %s
+m053	Die Konfigurationssuche ist unvollständig; dies ist im Bericht vermerkt.
+m054	macOS verweigerte den Zugriff auf Ordner (%s):
+m055	  ... und %s weitere (siehe Bericht)
+m056	macOS zeigt für diese Ordner keine Abfrage an: der Zugriff wird manuell über „Festplattenvollzugriff“ für %s erteilt.
+m057	Systemeinstellungen öffnen und Zugriff jetzt gewähren?
+m058	1. Aktivieren Sie im geöffneten Fenster %s (falls nicht in der Liste: „+“ > Programme > Dienstprogramme > %s).
+m059	2. Falls macOS vorschlägt, %s zu beenden, wählen Sie „Später“, sonst wird die Diagnose unterbrochen.
+m060	3. Kehren Sie hierher zurück und drücken Sie Enter.
+m061	Drücken Sie Enter, sobald der Zugriff gewährt wurde (oder um ohne fortzufahren)... 
+m062	Zugriff gewährt, die Konfigurationssuche wurde vollständig abgeschlossen.
+m063	Der Zugriff ist noch nicht aktiv. Die Berechtigung greift erst nach einem Neustart von %s: starten Sie es neu und führen Sie das Skript erneut aus.
+m064	Der Bericht ist im Finder markiert: Sie können ihn in einen Messenger oder eine E-Mail ziehen.
+m065	, PF: %s %s in Anchor %s
+m066	DPI-Umgehung %s ist aktiv (Anzeichen: %s%s): sie fängt ausgehenden Traffic ab und leitet ihn möglicherweise am VPN-Tunnel vorbei. Stoppen: %s
+m067	DPI-Umgehung %s ist installiert (Anzeichen: %s), derzeit aber nicht aktiv. Falls Probleme nach dem Start auftreten, stoppen: %s
+m068	%s %s in Anchor %s
+m069	PF leitet ausgehenden Traffic um (%s): Pakete können das VPN / die Routing-Tabelle umgehen
+m070	Unabhängige externe Resolver kennen %s nicht, während der System-Resolver nur private Adressen zurückgibt (%s): dies ist eine interne Domain, daher ist ein Fehlschlag von außen erwartbar
+m071	tcpdump: kein DNS/mDNS/LLMNR-Traffic (oder Zeitlimit von %ss)
+m072	kein Nameserver in scutil gefunden
+m073	System-Resolver antwortet nicht
+m074	alle DNS-Server antworten nicht
+m075	für die Domain gilt ein /etc/resolver-Scope
+m076	Domain ist in /etc/hosts vorhanden
+m077	Gegenbeweis: System-Resolver war erfolgreich
+m078	Standardroute über utun
+m079	utun mit einer Adresse aus 198.18/15 gefunden
+m080	aktive utun-Schnittstellen vorhanden
+m081	DNS-Server antworten direkt, aber der System-Resolver schlägt fehl
+m082	ein lokaler Prozess lauscht auf DNS-Port 53
+m083	System-Proxy ist aktiviert
+m084	VPN-/Filter-Netzwerkerweiterungen sind aktiv
+m085	lokaler Abfangprozess fällt mit Resolver-Ausfall zusammen
+m086	PF ist aktiviert
+m087	PF-block-/drop-Regeln vorhanden
+m088	PF-Block-Ereignisse in der letzten Stunde
+m089	Resolver liefern eine private/reservierte IP statt des öffentlichen Konsenses (%s)
+m090	einige Resolver antworten mit einer anderen IP als die Mehrheit (%s)
+m091	Antwortabweichung ist auf VPN-/utun-Pfade beschränkt
+m092	Antwortabweichung außerhalb des VPN: wahrscheinlich das lokale Netz/der ISP, nicht das VPN
+m093	unabhängige externe Resolver (nicht aus der Systemkonfiguration) lösen die Domain ebenfalls nicht auf
+m094	DNS über UDP:53 zu externen Resolvern schlägt fehl, aber DoH (443) funktioniert: deutet auf selektive Blockierung des DNS-Ports hin
+m095	unabhängige Resolver antworten normal, der System-Resolver jedoch nicht: das Problem ist lokal
+m096	unbekannt
+m097	DPI-Umgehung ist aktiv: %s
+m098	in Anchor
+m099	PF leitet ausgehenden Traffic um: %s
+m100	DNS löst die Domain auf, aber die TCP-Verbindung kommt nicht zustande
+m101	die Zieladresse ist privat (%s): die Ressource liegt hinter dem VPN, während der abgefangene Traffic über das Gateway der physischen Schnittstelle geht
+m102	System-Proxy %s (%s) übernimmt den Browser-Traffic, während die Zieladresse in Tunnel %s geroutet wird
+m103	direkt lässt sich der Host öffnen, über den System-Proxy nicht (%s)
+m104	der Name wird vom DNS des Tunnels %s aufgelöst, aber der Traffic zur Adresse geht über %s
+m105	der DNS eines anderen Tunnels (%s) steht in der Resolver-Reihenfolge an erster Stelle und kennt die Domain nicht, während der DNS des benötigten Tunnels sie kennt
+m106	identische Routen auf mehreren Schnittstellen einschließlich utun
+m107	%s Tunnel/Proxys sind gleichzeitig aktiv
+m108	Problem auf Ebene der DNS-Konfiguration/des Resolvers
+m109	Der Name lässt sich möglicherweise selbst ohne explizite Netzwerksperren nicht auflösen
+m110	DNS-Routing-Problem über VPN/utun
+m111	DNS-Anfragen gehen möglicherweise über eine unerwartete Schnittstelle
+m112	Lokales Abfangen/Verändern von DNS-Traffic
+m113	Ein lokaler Agent verändert möglicherweise das DNS-/Proxy-Verhalten
+m114	Filterrichtlinien (PF/Firewall) beeinflussen DNS
+m115	DNS-Anfragen werden möglicherweise durch OS-Regeln blockiert
+m116	sudo pfctl -a '<anchor>' -sr und die Software stoppen, die den Anchor geladen hat
+m117	Eine DPI-Umgehung (zapret und ähnliche) fängt Traffic ab und leitet ihn am VPN / an der Routing-Tabelle vorbei
+m118	TCP 80/443 zu Ressourcen hinter dem VPN (und einigen externen) hängt bis zum Timeout, obwohl DNS in Ordnung ist
+m119	%s; danach den Test wiederholen
+m120	nur einen Client verbunden lassen
+m121	Tunnel-Überlagerung: zwei VPN-/Proxy-Clients konkurrieren um denselben Traffic
+m122	ping/host funktionieren, aber die Website öffnet sich im Browser nicht (oder umgekehrt)
+m123	behalten: %s; beheben: %s
+m124	Das Problem liegt außerhalb dieses Rechners: die Domain wird von außen gefiltert/ist unerreichbar, nicht nur wegen der lokalen VPN-/DNS-Konfiguration
+m125	Lokale Einstellungen sind möglicherweise irrelevant: das Problem liegt auf Seiten des Netzes/ISPs/der Domain
+m126	Domain von einem anderen Gerät/Netz aus prüfen; manuell: curl -H 'accept: application/dns-json' 'https://cloudflare-dns.com/dns-query?name=<domain>&type=A'
+m127	Externe IP unterscheidet sich zwischen russischen (%s) und globalen (%s) Diensten: Split-Routing / VPN ist aktiv
+m128	Externe IP über System-Proxy %s (%s) unterscheidet sich von der direkten (%s): Browser gehen über eine andere Adresse ins Netz
+m129	IP-Adressen des Geräts
+m130	 (Standardroute)
+m131	 (Tunnel)
+m132	Lokal
+m133	Lokale Schnittstellen-IPs: nicht erkannt
+m134	Externe IP: übersprungen (--no-external-dns oder curl nicht verfügbar)
+m135	Extern (direkt, RU & global): %s
+m136	Extern (direkt, RU / global): %s / %s (unterschiedlich — Split-Routing)
+m137	Extern (direkt, RU / global): %s / %s
+m138	Extern (direkt): weder über russische noch über globale Dienste verfügbar
+m139	Extern (über Proxy %s): %s
+m140	Extern (über Proxy %s, RU / global): %s / %s
+m141	Tunnel und Proxys für %s
+m142	sein DNS wird zuerst gefragt und kennt die Domain nicht
+m143	übernimmt den Traffic zur Adresse
+m144	Browser senden Anfragen an ihn, er leitet sie am VPN vorbei
+m145	behalten
+m146	Konflikt
+m147	betrifft diese Domain nicht
+m148	Für den Diagnosebericht erfasste Daten
+m149	Netzwerkeinstellungen: DNS, System-Proxys, Routing-Tabelle und PF-Firewall-Regeln
+m150	IP-Adressen des Geräts: lokale Schnittstellen-IPs (IPv4/IPv6, Gateway, DHCP) und externe öffentliche IPs über russische und globale Dienste
+m151	VPN-/Proxy-Apps: laufende Prozesse, Startdienste und Namen von Konfigurationsordnern (Dateiinhalte werden nicht gelesen)
+m152	Diagnose: gefilterte DNS-/NetworkExtension-Protokolle und eine kurze DNS-Paketaufzeichnung
+m153	Der Bericht wird nur lokal gespeichert (%s) und niemals automatisch hochgeladen. Beachten Sie vor dem Teilen, dass er Ihre IP-Adressen enthält.
+m154	Sind Sie mit der Erfassung dieser Daten und der Erstellung des Berichts einverstanden?
+m155	Abgebrochen: es wurde keine Berichtsdatei erstellt.
+m156	Ungültiges --domain: das Format name.zone ist erforderlich
+m157	DNS- / VPN- / Proxy-Diagnose für macOS
+m158	Benutzer: %s
+m159	Host: %s   Skriptversion: %s
+m160	>> Vollständige DNS+VPN/Proxy-Diagnose (%s)
+m161	Zu prüfende Domain
+m162	Lateinische oder kyrillische Buchstaben im Format name.zone (z. B. example.com).
+m163	Kein Terminal zur Eingabe der Domain vorhanden. Übergeben Sie sie mit --domain=<host>.
+m164	Keine Domain eingegeben. Bitte erneut versuchen.
+m165	Ungültige Domain: das Format name.zone ist erforderlich (ein einzelner Punkt ohne Labels ist nicht zulässig).
+m166	Nicht-ASCII-Domain (IDN)
+m167	Punycode für DNS-Anfragen: %s → %s
+m168	python3 wird benötigt, aber /usr/bin/python3 ist ohne Command Line Tools nicht verfügbar.
+m169	Wechsle zur Installation von Homebrew + python3.
+m170	python3 wird für eine Nicht-ASCII-Domain benötigt, wurde aber nicht gefunden.
+m171	Homebrew und python3 installieren?
+m172	Für eine Nicht-ASCII-Domain wird python3 benötigt (wandelt die Domain in Punycode um), und Homebrew ist auf diesem Mac nicht installiert.\nDie Installation erfolgt automatisch und kann einige Minuten dauern.
+m173	Homebrew wird installiert...
+m174	python3 über Homebrew installieren?
+m175	Wird benötigt, um eine Nicht-ASCII-Domain in Punycode umzuwandeln.
+m176	python3 wird über Homebrew installiert
+m177	python3 installiert
+m178	python3 konnte nicht über Homebrew installiert werden
+m179	Die Domain konnte nicht automatisch in Punycode umgewandelt werden.
+m180	Punycode-Domain für DNS-Anfragen
+m181	Zum Beispiel xn--... Enter drücken, um die ursprüngliche Domain beizubehalten.
+m182	Verwende die manuell angegebene Abfrage-Domain: %s
+m183	1/12 DNS-Einstellungen erfassen (scutil)
+m184	Erstelle einen einzelnen Snapshot: scutil --dns
+m185	Lese System-Proxys: scutil --proxy
+m186	Erfasse grundlegende Resolver-Fakten (nameserver_count)
+m187	>> scutil --dns (DNS-Einstellungen)
+m188	\n>> scutil --proxy (Proxy)
+m189	2/12 PF: Status/Anchors/Regeln
+m190	Lese pfctl: info / anchors / rules
+m191	Durchlaufe alle Anchors (einschließlich com.apple/*): suche nach route-to/rdr/divert
+m192	Erfasse, ob PF aktiviert ist
+m193	\n>> PF: Status, Anchors, Regeln
+m194	\n>> PF_ANCHOR_RULES (nat/rdr + filter je Anchor)
+m195	3/12 VPN-/Proxy-Netzwerkerweiterungen
+m196	Prüfe neagent (falls verfügbar)
+m197	Lese systemextensionsctl list
+m198	\n>> VPN-/Proxy-Netzwerkerweiterungen
+m199	neagent nicht gefunden, überspringe
+m200	\n>> systemextensionsctl list
+m201	4/12 VPN-/Proxy-/PF-Prozesse
+m202	Suche nach VPN-/Proxy-/Filter-/DPI-Umgehungs-Prozessen via pgrep
+m203	\n>> VPN-/Proxy-/PF-PROZESSE
+m204	5/12 Startdienste
+m205	Prüfe launchctl (user + system) und plist-Dienste von VPN/Proxy/DPI-Umgehung
+m206	\n>> Startdienste (launchd) VPN/Proxy
+m207	\n>> Startdienste (launchd, System-Domain)
+m208	\n>> Startdienst-plists
+m209	6/12 DNS-Traffic und PF-Blocks
+m210	Kurze DNS/mDNS/LLMNR-Aufzeichnung: tcpdump
+m211	Suche nach PF-Block-Ereignissen der letzten Stunde
+m212	\n>> DNS-Traffic (30 Pakete)
+m213	\n>> PF-Blocks (1h)
+m214	Keine PF-Block-Ereignisse in der letzten Stunde gefunden
+m215	7/12 App-Konfigurationen
+m216	Suche nach VPN-/Proxy-Konfigurationen anhand von Ordnernamen in ~/Library (Dateiinhalte werden nicht gelesen).
+m217	Falls einige Ordner nicht zugänglich sind, bietet das Skript an, Zugriff zu gewähren (macOS fragt ggf. auch selbst nach); ohne Zugriff bleibt dieser Schritt unvollständig.
+m218	Scanne typische Konfigurationspfade von VPN-/Proxy-Apps
+m219	Suche nach DPI-Umgehungstools (ZapretMac, zapret, SpoofDPI, ByeDPI)
+m220	\n>> App-Konfigurationen
+m221	8/12 Lokale Port-Listener
+m222	Prüfe, wer /dev/pf hält
+m223	Prüfe TCP-LISTEN- und UDP-Sockets auf DNS-/Proxy-Ports
+m224	\n>> /dev/pf-Benutzer
+m225	\n>> Proxy-/DNS-TCP-Ports (LISTEN)
+m226	\n>> DNS-UDP-Sockets
+m227	9/12 Netzwerkdienste und Proxys
+m228	Durchlaufe Netzwerkdienste
+m229	Lese DNS/Proxy/PAC/Bypass für jeden Dienst
+m230	\n>> Netzwerkdienste
+m231	\n--- Dienst: %s ---
+m232	10/12 Protokolle von DNS-Resolver und Netzwerkerweiterungen
+m233	Gefilterte mDNSResponder-Protokolle (query/fail/timeout)
+m234	Gefilterte NetworkExtension-Protokolle (dns/proxy/tunnel/fail)
+m235	\n>> mDNSResponder-Protokolle (3m)
+m236	\n>> Netzwerkerweiterungs-Protokolle (3m)
+m237	11/12 Prüfung der DNS-Verfügbarkeit
+m238	Sammle DNS-Server aus scutil/networksetup/resolv.conf
+m239	Lese Standardroute und utun-Bestand (RFC198.18-Marker)
+m240	Lese Routing-Tabelle: netstat -rn
+m241	Prüfe die Domain über DNS-Server und den System-Resolver (A)
+m242	\n>> DNS-Verfügbarkeit (%s)
+m243	keine
+m244	Gefundene DNS-Server: %s
+m245	\n>> Routing (netstat -rn)
+m246	note=utun in default nur in der allgemeinen/IPv6-lastigen netstat-Ansicht sichtbar; dies kann unter macOS normal sein
+m247	\n>> INTERFACE_IP_ADDRESSES (aktive IPv4/IPv6)
+m248	Standardschnittstelle %s hat eine Link-Local-Adresse (%s): DHCP hat keine IP zugewiesen
+m249	\n>> UTUN-Schnittstellen (Bestand)
+m250	Standardroute über %s mit Tunnel-Adresse %s (198.18/15)
+m251	\n>> Wi-Fi manuelle DNS/Proxy-Einstellungen
+m252	Wi-Fi DNS: nicht manuell gesetzt (DHCP/Auto)
+m253	Wi-Fi DNS: manuell gesetzt -> %s
+m254	unbekannt
+m255	Wi-Fi HTTP-Proxy: %s
+m256	Wi-Fi HTTPS-Proxy: %s
+m257	Wi-Fi PAC: %s
+m258	OK %s [A] status=%s answers=%s ips=%s
+m259	FEHLER %s [A] reason=%s answers=%s
+m260	OK System-Resolver [A] status=%s answers=%s ips=%s
+m261	FEHLER System-Resolver [A] reason=%s answers=%s
+m262	Der System-Resolver löst %s (A) nicht auf
+m263	FEHLER %s [A] reason=%s
+m264	OK %s [A]
+m265	FEHLER System-Resolver [A]
+m266	Der System-Resolver löst %s nicht auf (nslookup)
+m267	OK System-Resolver [A]
+m268	dig/nslookup nicht gefunden, DNS-Prüfung wird übersprungen
+m269	12/12 Heuristik, Scoped Probe und abschließende Klassifizierung
+m270	Wende Ursachen-Heuristiken an (proxy/pf/hosts/resolver/utun)
+m271	SCUTIL_SCOPED_NS_PROBE: prüfe die Domain über Scoped Nameserver
+m272	Tunnel-Überlagerung: System-Proxy vs. VPN-Routen, utun-Besitzer, Browser-Pfad über den Proxy
+m273	Erstelle DNS_ONLY_RESULT, E2E_RESULT, PRIMARY_CLASSIFICATION und EVIDENCE_MATRIX
+m274	Keine DNS-Server in scutil --dns gefunden
+m275	PF ist aktiviert und enthält block-/drop-Regeln: DNS-Filterung ist möglich
+m276	Lokale Prozesse lauschen auf Port 53 und der System-DNS verweist auf sie: %s
+m277	Port 53 wird von %sbelegt, aber der System-DNS verweist nicht darauf: Dies beeinträchtigt die Namensauflösung nicht (typischerweise Portweiterleitung von lima/docker)
+m278	Benutzerdefinierte Resolver-Dateien existieren in /etc/resolver
+m279	\n>> /etc/resolver (Dateien)
+m280	Ein benutzerdefinierter /etc/resolver-Scope gilt für %s
+m281	Benutzerdefinierte Einträge existieren in /etc/hosts
+m282	Domain %s in /etc/hosts gefunden
+m283	VPN-/Filter-Netzwerkerweiterungen sind aktiv: DNS-Filterung ist möglich
+m284	Aktive utun-Schnittstellen (UP+RUNNING+inet): %s
+m285	Standardroute über utun (IPv4 netstat -f inet): %s
+m286	Standardroute über utun (route get): %s
+m287	\n>> Mögliche Ursachen für DNS-Probleme
+m288	Keine offensichtlichen Ursachen durch die Heuristik gefunden
+m289	\n>> BERICHT UNVOLLSTÄNDIG: Einschränkungen der Prüfung
+m290	\n>> Zur Information (keine Probleme)
+m291	Prüfergebnis
+m292	Direkt (ping, host, curl, Apps ohne Proxy): der Host lässt sich öffnen
+m293	Direkt (ping, host, curl, Apps ohne Proxy): der Host lässt sich nicht öffnen
+m294	Über den System-Proxy %s (Browser): der Host lässt sich öffnen
+m295	Über den System-Proxy %s (Browser): der Host lässt sich nicht öffnen
+m296	Keine offensichtlichen DNS-Probleme durch die Heuristik gefunden.
+m297	Mögliche Probleme
+m298	Zur Information (keine Probleme)
+m299	Bericht unvollständig: einige Prüfungen wurden nicht durchgeführt
+m300	Bericht
+m301	Gespeichert unter: %s%s%s
+m302	Festplattenzugriff
+m303	Festplattenvollzugriff für %s wurde nur während der Ausführung des Skripts benötigt.
+m304	Sie können ihn deaktivieren: Systemeinstellungen > Datenschutz & Sicherheit > Festplattenvollzugriff > %s ausschalten.

@@ -1,4 +1,8 @@
 <p align="center">
+  <strong>Русский</strong> · <a href="#english">English</a> · <a href="docs/README.zh.md">中文</a> · <a href="docs/README.tr.md">Türkçe</a> · <a href="docs/README.es.md">Español</a> · <a href="docs/README.de.md">Deutsch</a>
+</p>
+
+<p align="center">
   <img src="./assets/readme/hero.svg" width="100%" alt="macOS DNS/VPN diagnostic: один запуск снимает срез сети и показывает, на каком слое (DNS, туннель, TLS…) ломается доступ к домену">
 </p>
 
@@ -48,7 +52,7 @@ bash /tmp/macos-dns-test.sh
 5. В конце покажет блок «Результат проверки» (вердикт, возможные проблемы, заметки), путь к отчёту и откроет Finder с выделенным файлом — его можно сразу перетащить в мессенджер или письмо.
 6. Если «Полный доступ к диску» для терминала был выдан во время этого запуска, скрипт напомнит выключить его обратно.
 
-Язык интерфейса и отчёта выбирается по языку macOS: русский или английский. Принудительно: `DNS_DIAG_LANG=en` или `DNS_DIAG_LANG=ru` перед командой запуска.
+Язык интерфейса и отчёта выбирается автоматически по языку macOS (`ru`, `en`, `zh`, `tr`, `es`, `de`; по умолчанию английский). Принудительно: `DNS_DIAG_LANG=ru|en|zh|tr|es|de` перед командой запуска.
 
 > [!WARNING]
 > **Перед отправкой отчёта** просмотрите его: там есть локальные и внешние IP-адреса, имена хостов, пути и фрагменты системных логов. Перед началом сбора скрипт показывает список собираемых данных и запрашивает согласие на создание отчёта (при `--yes` подтверждается автоматически).
@@ -209,7 +213,7 @@ The interface and the report follow the macOS language (Russian or English). To 
 DNS_DIAG_LANG=en bash <(curl -fsSL "https://raw.githubusercontent.com/f0nwa/macos-dns-vpn-diagnostic/main/macos-dns-test.sh")
 ```
 
-(`DNS_DIAG_LANG=en` is optional: on an English macOS it is picked automatically.) From a local clone: `./macos-dns-test.sh`.
+(`DNS_DIAG_LANG` supports `ru|en|zh|tr|es|de`; without it, the macOS system language is picked automatically, defaulting to English.) From a local clone: `./macos-dns-test.sh`.
 
 What happens:
 

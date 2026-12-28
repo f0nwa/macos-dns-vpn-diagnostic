@@ -16,11 +16,11 @@ export DNS_DIAG_LANG="${DNS_DIAG_LANG:-ru}"
 LANG_UI=ru
 
 # Источники (source) набор функций из основного скрипта в текущий шелл теста.
-# tx подключается всегда: через него идут все пользовательские строки.
+# tx, txm и каталог переводов подключаются всегда: через них идут пользовательские строки.
 source_fns() {
   local tmp
   tmp="$(mktemp)"
-  for fn in tx "$@"; do
+  for fn in tx txm i18n_en i18n_ru i18n_zh i18n_tr i18n_es i18n_de i18n_lookup "$@"; do
     extract_fn "$fn" >> "$tmp"
     echo >> "$tmp"
   done

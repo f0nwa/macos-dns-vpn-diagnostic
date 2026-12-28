@@ -1,0 +1,304 @@
+m001	Bilinmeyen argüman: %s (bkz. --help)
+m002	Bütünlük doğrulaması başarısız. İşlem durduruluyor (--verify-integrity).
+m003	Bütünlük doğrulaması başarılı (checksums.txt).
+m004	Betiğin yanında scripts/integrity-lib.sh bulunamadı: --verify-integrity bu çalıştırma modunda kullanılamaz (örneğin curl | bash ile).
+m005	Yönetici hakları gerekiyor
+m006	Şimdi macOS hesabınızın yerel parolası (oturum açarken kullandığınız parola) istenecektir.
+m007	Siz yazarken karakterler görünmez, bu normaldir. Bitirdiğinizde Enter tuşuna basın.
+m008	Mac hesap parolası: 
+m009	sudo oturumu önceden alınamadı. Tanılama sırasında parolanız tekrar istenebilir.
+m010	evet (otomatik, --yes)
+m011	Lütfen y veya n girin.
+m012	DNS sunucusu %s, %s (A) alan adını çözemiyor: %s
+m013	%s yalnızca VPN (utun) üzerinden çözülüyor; diğer DNS sunucuları bunu bilmiyor: split DNS için beklenen durum: %s
+m014	DNS sunucuları %s alan adını bilmiyor (NXDOMAIN/NODATA), ancak sistem çözümleyicisi bunu çözüyor: split DNS için beklenen durum: %s
+m015	üst süreç
+m016	bu VPN'in profilinde DNS sunucusu alımını devre dışı bırakın (OpenVPN: pull-filter ignore "dhcp-option DNS") veya yöneticisinden yalnızca kendi alan adları için DNS göndermesini isteyin
+m017	tünelin [Interface] bölümünden DNS = satırını kaldırın
+m018	tailscale set --accept-dns=false
+m019	istemcide DNS yakalama / fake-ip özelliğini kapatın veya alan adı için bir direct DNS kuralı ekleyin
+m020	istemci yönlendirmesinde alan adı ve özel ağlar (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16) için bir direct kuralı ekleyin
+m021	bu ağı tünelden hariç tutun (split tunneling) veya tüm trafiği bu tünelden göndermeyi durdurun
+m022	içinde yalnızca kendi ağları için split tunneling / split DNS yapılandırın
+m023	 (çözümleyici bu tünele dolaylı olarak atanmıştır: kendi DNS'i olmayan tek VPN tünelidir)
+m024	sistem proxy'si
+m025	gereken tünel
+m026	gereken tünel
+m027	Tünel çakışması (DNS): sistem çözümleyicisi önce %s sunucusuna (%s%s, sıra %s) soruyor ve bu sunucu %s alan adını bilmiyor. %s DNS'i bunu biliyor ancak ona ulaşılamıyor. Koruyun: %s. %s: %s ile çalışırken bağlantısını kesin veya %s.
+m028	bilinmiyor (lsof hiçbir utun_control soketi döndürmedi)
+m029	uzak proxy
+m030	bilinmiyor (portu dinleyen süreç bulunamadı)
+m031	Tünel çakışması: %s, %s%s tünelinin DNS'i tarafından çözülüyor ancak %s adresine giden trafik başka bir tünele (%s%s) yönleniyor. İstemcilerden birinin bağlantısını kesin veya bu ağı ikinci tünelden hariç tutun (split tunneling).
+m032	%s, VPN DNS (%s) tarafından çözülüyor ancak %s adresine VPN rotası yok: trafik tüneli atlayarak %s üzerinden gidiyor
+m033	servis
+m034	Otomatik proxy yapılandırması (PAC) etkin: %s. Tarayıcı yolu PAC betiğine bağlıdır; bu betik onu değerlendirmez. %s alan adının içinde DIRECT olarak gidip gitmediğini elle kontrol edin.
+m035	Sistem proxy'si %s (%s) etkin, ancak %s istisnalar listesinde: tarayıcılar doğrudan bağlanıyor
+m036	Tarayıcılar %s adresine %s (%s) sistem proxy'si üzerinden ulaşıyor: bu yol çalışıyor
+m037	Tünel çakışması: %s (%s) yalnızca %s%s tüneli üzerinden erişilebilir, ancak tarayıcılar istekleri %s (%s) sistem proxy'sine gönderiyor ve bu proxy istekleri bu tünelin dışından yönlendiriyor. Doğrudan (ping/host/curl) ana bilgisayar açılıyor, proxy üzerinden açılmıyor (%s). Çözüm: proxy istemcisinde %s alan adı için bir direct kuralı ekleyin (yalnızca IP'ye göre değil, alan adına göre kural), veya bunu proxy istisnalarına ekleyin: %s (istemci yeniden bağlandığında bunun üzerine yazabilir) ya da VPN ile çalışırken o istemcinin sistem proxy'sini kapatın.
+m038	Sistem proxy'si %s (%s), https://%s (%s) isteğini geçirmiyor, oysa doğrudan ana bilgisayar çalışıyor: tarayıcılar bunu açamayacaktır. Alan adını proxy istisnalarına veya istemcide bir direct kuralına ekleyin: %s
+m039	Sistem proxy'si etkin: %s (%s); proxy üzerinden: %s
+m040	TEST KISMEN BAŞARILI: ana bilgisayara doğrudan (ping/host/curl) erişilebiliyor, ancak tarayıcıların kullandığı %s sistem proxy'si üzerinden erişilemiyor
+m041	DNS araçları NXDOMAIN döndürdü ancak e2e çözümleme başarılı oldu: olası IDN/çözümleyici uyuşmazlığı (query=%s)
+m042	TEST BAŞARILI: ana bilgisayar erişilebilir, TLS ve HTTP sorunsuz
+m043	TEST KISMEN BAŞARILI: ana bilgisayar erişilebilir, ancak TLS sertifikası güven denetiminden geçemedi
+m044	TEST BAŞARISIZ: erişilebilirlik, çözümleme veya TLS ile ilgili sorunlar var
+m045	SpoofDPI (yerel HTTP proxy)
+m046	brew services stop spoofdpi (ve 127.0.0.1 üzerindeki sistem proxy'sini kapatın)
+m047	ByeDPI (ciadpi, yerel SOCKS proxy)
+m048	ciadpi/ByeDPI'yi durdurun ve ağ ayarlarından SOCKS proxy'sini kaldırın
+m049	İstemi daha önce reddettiyseniz macOS tekrar sormaz. İstem görünmediyse klasör sistem tarafından korunuyordur. Her iki durumda da: Sistem Ayarları → Gizlilik ve Güvenlik → Tam Disk Erişimi → %s için izni etkinleştirin ve betiği tekrar çalıştırın (önceki kararları sıfırlamak için: tccutil reset All%s)
+m050	reddedildi: ... ve %s tane daha
+m051	%s; ... (toplam %s)
+m052	Adım 7/12 (uygulama yapılandırmaları): macOS şu klasörlere erişimi reddetti: %s. Bu klasörlerde VPN/proxy yapılandırmaları aranmadı. %s
+m053	Yapılandırma araması eksik; bu durum raporda belirtilmiştir.
+m054	macOS klasörlere erişimi reddetti (%s):
+m055	  ... ve %s tane daha (rapora bakın)
+m056	macOS bu klasörler için istem göstermez: erişim, %s için 'Tam Disk Erişimi' üzerinden elle verilir.
+m057	Sistem Ayarları açılsın ve erişim şimdi verilsin mi?
+m058	1. Açılan pencerede %s için izni etkinleştirin (listede yoksa: '+' > Uygulamalar > İzlenceler > %s).
+m059	2. macOS %s uygulamasından çıkmanızı önerirse 'Daha Sonra' seçeneğini seçin, aksi halde tanılama kesintiye uğrar.
+m060	3. Buraya geri dönün ve Enter tuşuna basın.
+m061	Erişim verildiğinde (veya erişim olmadan devam etmek için) Enter tuşuna basın... 
+m062	Erişim verildi, yapılandırma araması eksiksiz tamamlandı.
+m063	Erişim henüz etkin değil. İzin, %s yeniden başlatıldıktan sonra geçerli olur: yeniden başlatın ve betiği tekrar çalıştırın.
+m064	Rapor Finder içinde seçili olarak gösterildi: bir mesajlaşma uygulamasına veya e-postaya sürükleyebilirsiniz.
+m065	, PF: %s %s (anchor: %s)
+m066	DPI atlatma aracı %s etkin (belirtiler: %s%s): giden trafiği yakalar ve VPN tünelinin dışından gönderebilir. Durdurmak için: %s
+m067	DPI atlatma aracı %s kurulu (belirtiler: %s) ancak şu an etkin değil. Başladıktan sonra sorunlar ortaya çıkarsa durdurun: %s
+m068	%s %s (anchor: %s)
+m069	PF giden trafiği yönlendiriyor (%s): paketler VPN / yönlendirme tablosunu atlayabilir
+m070	Bağımsız harici çözümleyiciler %s alan adını bilmiyor, sistem çözümleyicisi ise yalnızca özel adresler döndürüyor (%s): bu bir dahili alan adıdır, bu nedenle dışarıdan başarısız olması beklenir
+m071	tcpdump: DNS/mDNS/LLMNR trafiği yok (veya %ss zaman sınırı doldu)
+m072	scutil içinde nameserver bulunamadı
+m073	sistem çözümleyicisi yanıt vermiyor
+m074	tüm DNS sunucuları yanıt vermiyor
+m075	alan adı için bir /etc/resolver kapsamı geçerli
+m076	alan adı /etc/hosts içinde mevcut
+m077	karşı kanıt: sistem çözümleyicisi başarılı oldu
+m078	utun üzerinden varsayılan rota
+m079	198.18/15 aralığından adrese sahip utun bulundu
+m080	etkin utun arayüzleri mevcut
+m081	DNS sunucuları doğrudan yanıt veriyor ancak sistem çözümleyicisi başarısız oluyor
+m082	yerel bir süreç DNS 53 portunu dinliyor
+m083	sistem proxy'si etkin
+m084	VPN/filtreleme ağ uzantıları etkin
+m085	yerel yakalayıcı, çözümleyici hatasıyla çakışıyor
+m086	PF etkin
+m087	PF block/drop kuralları mevcut
+m088	son bir saatte PF engelleme olayları var
+m089	çözümleyici(ler) genel mutabakat yerine özel/ayrılmış IP döndürüyor (%s)
+m090	bazı çözümleyiciler çoğunluktan farklı bir IP ile yanıt veriyor (%s)
+m091	yanıt uyuşmazlığı VPN/utun yollarıyla sınırlı
+m092	VPN dışındaki yanıt uyuşmazlığı: muhtemelen VPN değil, yerel ağ/ISS kaynaklı
+m093	bağımsız harici çözümleyiciler (sistem yapılandırmasından olmayan) de alan adını çözemiyor
+m094	harici çözümleyicilere UDP:53 üzerinden DNS başarısız oluyor ancak DoH (443) çalışıyor: DNS portunun seçici olarak engellenmesine benziyor
+m095	bağımsız çözümleyiciler normal yanıt veriyor ancak sistem çözümleyicisi vermiyor: sorun yerel
+m096	bilinmiyor
+m097	DPI atlatma aracı etkin: %s
+m098	anchor içinde
+m099	PF giden trafiği yönlendiriyor: %s
+m100	DNS alan adını çözüyor ancak TCP bağlantısı kurulamıyor
+m101	hedef adres özel (%s): kaynak VPN arkasında, yakalanan trafik ise fiziksel arayüz ağ geçidinden çıkıyor
+m102	sistem proxy'si %s (%s) tarayıcı trafiğini alıyor, hedef adres ise %s tüneline yönlendiriliyor
+m103	ana bilgisayar doğrudan açılıyor, sistem proxy'si üzerinden açılmıyor (%s)
+m104	ad %s tünelinin DNS'i tarafından çözülüyor ancak adrese giden trafik %s üzerinden geçiyor
+m105	başka bir tünelin DNS'i (%s) çözümleyici sırasında ilk sırada yer alıyor ve alan adını bilmiyor, gereken tünelin DNS'i ise biliyor
+m106	utun dahil birkaç arayüzde aynı rotalar mevcut
+m107	aynı anda %s tünel/proxy etkin
+m108	DNS yapılandırması/çözümleyici düzeyinde sorun
+m109	Açık ağ engellemeleri olmasa bile ad çözülemeyebilir
+m110	VPN/utun üzerinden DNS yönlendirme sorunu
+m111	DNS sorguları beklenmedik bir arayüzden çıkabilir
+m112	DNS trafiğinin yerel olarak yakalanması/değiştirilmesi
+m113	Yerel bir aracı DNS/proxy davranışını değiştirebilir
+m114	Filtreleme politikaları (PF/güvenlik duvarı) DNS'i etkiliyor
+m115	DNS sorguları işletim sistemi kuralları tarafından engellenebilir
+m116	sudo pfctl -a '<anchor>' -sr ve anchor'ı yükleyen yazılımı durdurun
+m117	Bir DPI atlatma aracı (zapret ve benzerleri) trafiği yakalayıp VPN / yönlendirme tablosunun dışından gönderiyor
+m118	DNS sorunsuz olmasına rağmen VPN arkasındaki kaynaklara (ve bazı harici kaynaklara) TCP 80/443 bağlantısı zaman aşımına kadar takılıyor
+m119	%s; ardından testi tekrarlayın
+m120	yalnızca tek bir istemciyi bağlı bırakın
+m121	Tünel çakışması: iki VPN/proxy istemcisi aynı trafik için rekabet ediyor
+m122	ping/host çalışıyor ancak site tarayıcıda açılmıyor (veya tam tersi)
+m123	koruyun: %s; çözüm: %s
+m124	Sorun bu makinenin dışında: alan adı yalnızca yerel VPN/DNS yapılandırması nedeniyle değil, dışarıdan da filtreleniyor/erişilemiyor
+m125	Yerel ayarlar ilgisiz olabilir: sorun ağ/ISS/alan adı tarafında
+m126	alan adını başka bir cihazdan/ağdan kontrol edin; elle: curl -H 'accept: application/dns-json' 'https://cloudflare-dns.com/dns-query?name=<domain>&type=A'
+m127	Harici IP, Rus (%s) ve küresel (%s) servisler arasında farklılık gösteriyor: split routing / VPN etkin
+m128	Sistem proxy'si %s (%s) üzerinden harici IP, doğrudan IP'den (%s) farklı: tarayıcılar farklı bir adresten çıkış yapıyor
+m129	Cihaz IP adresleri
+m130	 (varsayılan rota)
+m131	 (tünel)
+m132	Yerel
+m133	Yerel arayüz IP'leri: algılanamadı
+m134	Harici IP: atlandı (--no-external-dns veya curl kullanılamıyor)
+m135	Harici (doğrudan, RU ve küresel): %s
+m136	Harici (doğrudan, RU / küresel): %s / %s (farklı — split routing)
+m137	Harici (doğrudan, RU / küresel): %s / %s
+m138	Harici (doğrudan): hem Rus hem de küresel servislerden alınamadı
+m139	Harici (proxy %s üzerinden): %s
+m140	Harici (proxy %s üzerinden, RU / küresel): %s / %s
+m141	%s için tüneller ve proxy'ler
+m142	DNS'i ilk sorulan sunucu ve alan adını bilmiyor
+m143	adrese giden trafiği alıyor
+m144	tarayıcılar istekleri buna gönderiyor, o da VPN'in dışından yönlendiriyor
+m145	koru
+m146	çakışıyor
+m147	bu alan adını etkilemiyor
+m148	Tanılama raporu için toplanan veriler
+m149	Ağ ayarları: DNS, sistem proxy'leri, yönlendirme tablosu ve PF güvenlik duvarı kuralları
+m150	Cihaz IP adresleri: yerel arayüz IP'leri (IPv4/IPv6, ağ geçidi, DHCP) ve Rus ile küresel servisler üzerinden harici genel IP'ler
+m151	VPN/proxy uygulamaları: çalışan süreçler, başlatma servisleri ve yapılandırma klasör adları (dosya içerikleri okunmaz)
+m152	Tanılama: filtrelenmiş DNS/NetworkExtension günlükleri ve kısa bir DNS paket yakalaması
+m153	Rapor yalnızca yerel olarak kaydedilir (%s) ve asla otomatik olarak yüklenmez. Paylaşmadan önce IP adreslerinizi içerdiğini unutmayın.
+m154	Bu verilerin toplanmasını ve raporun oluşturulmasını onaylıyor musunuz?
+m155	İptal edildi: rapor dosyası oluşturulmadı.
+m156	Geçersiz --domain: ad.uzanti biçimi gereklidir
+m157	macOS için DNS / VPN / Proxy tanılaması
+m158	Kullanıcı: %s
+m159	Ana bilgisayar: %s   Betik sürümü: %s
+m160	>> DNS+VPN/Proxy tam tanılama (%s)
+m161	Kontrol edilecek alan adı
+m162	Latin veya Kiril harfleriyle, ad.uzanti biçiminde (örneğin example.com).
+m163	Alan adı girmek için terminal yok. --domain=<host> ile belirtin.
+m164	Alan adı girilmedi. Tekrar deneyin.
+m165	Geçersiz alan adı: ad.uzanti biçimi gereklidir (etiketsiz tek bir nokta kabul edilmez).
+m166	ASCII olmayan (IDN) alan adı
+m167	DNS sorguları için punycode: %s → %s
+m168	python3 gerekiyor, ancak /usr/bin/python3 Command Line Tools olmadan kullanılamıyor.
+m169	Homebrew + python3 kurulumuna geçiliyor.
+m170	ASCII olmayan bir alan adı için python3 gerekiyor, ancak bulunamadı.
+m171	Homebrew ve python3 kurulsun mu?
+m172	ASCII olmayan bir alan adı için python3 gerekir (alan adını punycode biçimine dönüştürür) ve bu Mac'te Homebrew kurulu değil.\nKurulum otomatiktir ve birkaç dakika sürebilir.
+m173	Homebrew kuruluyor...
+m174	Homebrew üzerinden python3 kurulsun mu?
+m175	ASCII olmayan alan adını punycode biçimine dönüştürmek için gereklidir.
+m176	Homebrew üzerinden python3 kuruluyor
+m177	python3 kuruldu
+m178	Homebrew üzerinden python3 kurulamadı
+m179	Alan adı otomatik olarak punycode biçimine dönüştürülemedi.
+m180	DNS sorguları için punycode alan adı
+m181	Örneğin xn--... Özgün alan adını korumak için Enter tuşuna basın.
+m182	Elle belirtilen sorgu alan adı kullanılıyor: %s
+m183	1/12 DNS ayarları toplanıyor (scutil)
+m184	Tek anlık görüntü alınıyor: scutil --dns
+m185	Sistem proxy'leri okunuyor: scutil --proxy
+m186	Temel çözümleyici bilgileri kaydediliyor (nameserver_count)
+m187	>> scutil --dns (DNS ayarları)
+m188	\n>> scutil --proxy (proxy)
+m189	2/12 PF: durum/anchor'lar/kurallar
+m190	pfctl okunuyor: info / anchors / rules
+m191	Tüm anchor'lar taranıyor (com.apple/* dahil): route-to/rdr/divert aranıyor
+m192	PF'nin etkin olup olmadığı kaydediliyor
+m193	\n>> PF: durum, anchor'lar, kurallar
+m194	\n>> PF_ANCHOR_RULES (anchor başına nat/rdr + filter)
+m195	3/12 VPN/Proxy ağ uzantıları
+m196	neagent kontrol ediliyor (mevcutsa)
+m197	systemextensionsctl list okunuyor
+m198	\n>> VPN/Proxy ağ uzantıları
+m199	neagent bulunamadı, atlanıyor
+m200	\n>> systemextensionsctl list
+m201	4/12 VPN/Proxy/PF süreçleri
+m202	pgrep ile VPN/Proxy/Filter/DPI-bypass süreçleri aranıyor
+m203	\n>> VPN/Proxy/PF SÜREÇLERİ
+m204	5/12 Başlatma servisleri
+m205	launchctl (user + system) ve VPN/Proxy/DPI-bypass plist servisleri kontrol ediliyor
+m206	\n>> Başlatma servisleri (launchd) VPN/Proxy
+m207	\n>> Başlatma servisleri (launchd, sistem alanı)
+m208	\n>> başlatma servisi plist dosyaları
+m209	6/12 DNS trafiği ve PF engellemeleri
+m210	Kısa DNS/mDNS/LLMNR yakalaması: tcpdump
+m211	Son bir saatteki PF engelleme olayları aranıyor
+m212	\n>> DNS trafiği (30 paket)
+m213	\n>> PF engellemeleri (1s)
+m214	Son bir saatte PF engelleme olayı bulunamadı
+m215	7/12 Uygulama yapılandırmaları
+m216	~/Library içindeki klasör adlarına göre VPN/proxy yapılandırmaları aranıyor (dosya içerikleri okunmaz).
+m217	Bazı klasörlere erişilemezse betik erişim vermenizi önerecektir (macOS kendisi de sorabilir); bu izin olmadan bu adım eksik kalacaktır.
+m218	Tipik VPN/Proxy uygulama yapılandırma yolları taranıyor
+m219	DPI atlatma araçları aranıyor (ZapretMac, zapret, SpoofDPI, ByeDPI)
+m220	\n>> Uygulama yapılandırmaları
+m221	8/12 Yerel port dinleyicileri
+m222	/dev/pf tutan süreçler kontrol ediliyor
+m223	DNS/Proxy portlarındaki TCP LISTEN ve UDP soketleri kontrol ediliyor
+m224	\n>> /dev/pf kullanıcıları
+m225	\n>> Proxy/DNS TCP portları (LISTEN)
+m226	\n>> DNS UDP soketleri
+m227	9/12 Ağ servisleri ve proxy'ler
+m228	Ağ servisleri taranıyor
+m229	Her servis için DNS/proxy/PAC/bypass okunuyor
+m230	\n>> Ağ servisleri
+m231	\n--- Servis: %s ---
+m232	10/12 DNS çözümleyici ve ağ uzantısı günlükleri
+m233	Filtrelenmiş mDNSResponder günlükleri (query/fail/timeout)
+m234	Filtrelenmiş NetworkExtension günlükleri (dns/proxy/tunnel/fail)
+m235	\n>> mDNSResponder günlükleri (3dk)
+m236	\n>> Ağ uzantısı günlükleri (3dk)
+m237	11/12 DNS erişilebilirlik kontrolü
+m238	scutil/networksetup/resolv.conf kaynaklarından DNS sunucuları toplanıyor
+m239	Varsayılan rota ve utun envanteri okunuyor (RFC198.18 işareti)
+m240	Yönlendirme tablosu okunuyor: netstat -rn
+m241	Alan adı DNS sunucuları ve sistem çözümleyicisi (A) üzerinden kontrol ediliyor
+m242	\n>> DNS erişilebilirliği (%s)
+m243	yok
+m244	Bulunan DNS sunucuları: %s
+m245	\n>> Yönlendirme (netstat -rn)
+m246	note=varsayılandaki utun yalnızca genel/IPv6 ağırlıklı netstat görünümünde görüldü; bu macOS için normal olabilir
+m247	\n>> INTERFACE_IP_ADDRESSES (etkin IPv4/IPv6)
+m248	Varsayılan arayüz %s bir link-local adresine sahip (%s): DHCP bir IP atamadı
+m249	\n>> UTUN arayüzleri (envanter)
+m250	%s üzerinden varsayılan rota, tünel adresi %s (198.18/15)
+m251	\n>> Wi-Fi elle DNS/proxy
+m252	Wi-Fi DNS: elle ayarlanmamış (DHCP/Otomatik)
+m253	Wi-Fi DNS: elle ayarlanmış -> %s
+m254	bilinmiyor
+m255	Wi-Fi HTTP proxy: %s
+m256	Wi-Fi HTTPS proxy: %s
+m257	Wi-Fi PAC: %s
+m258	OK %s [A] status=%s answers=%s ips=%s
+m259	FAIL %s [A] reason=%s answers=%s
+m260	OK sistem çözümleyicisi [A] status=%s answers=%s ips=%s
+m261	FAIL sistem çözümleyicisi [A] reason=%s answers=%s
+m262	Sistem çözümleyicisi %s (A) alan adını çözemiyor
+m263	FAIL %s [A] reason=%s
+m264	OK %s [A]
+m265	FAIL sistem çözümleyicisi [A]
+m266	Sistem çözümleyicisi %s (nslookup) alan adını çözemiyor
+m267	OK sistem çözümleyicisi [A]
+m268	dig/nslookup bulunamadı, DNS kontrolü atlanıyor
+m269	12/12 Sezgisel analiz, kapsamlı sorgu ve nihai sınıflandırma
+m270	Neden sezgileri uygulanıyor (proxy/pf/hosts/resolver/utun)
+m271	SCUTIL_SCOPED_NS_PROBE: alan adı kapsamlı nameserver'lar üzerinden kontrol ediliyor
+m272	Tünel çakışması: sistem proxy'si ve VPN rotaları, utun sahipleri, proxy üzerinden tarayıcı yolu
+m273	DNS_ONLY_RESULT, E2E_RESULT, PRIMARY_CLASSIFICATION ve EVIDENCE_MATRIX oluşturuluyor
+m274	scutil --dns içinde DNS sunucusu bulunamadı
+m275	PF etkin ve block/drop kuralları var: DNS filtrelemesi mümkün
+m276	Yerel süreçler 53 numaralı portu dinliyor ve sistem DNS'i bunlara yönlendirilmiş: %s
+m277	53 numaralı port %starafından tutuluyor ancak sistem DNS'i buraya yönlendirilmemiş: bu durum ad çözümlemesini etkilemez (genellikle lima/docker port yönlendirmesi)
+m278	/etc/resolver içinde özel çözümleyici dosyaları mevcut
+m279	\n>> /etc/resolver (dosyalar)
+m280	%s için özel bir /etc/resolver kapsamı geçerli
+m281	/etc/hosts içinde özel kayıtlar mevcut
+m282	%s alan adı /etc/hosts içinde bulundu
+m283	VPN/filtreleme ağ uzantıları etkin: DNS filtrelemesi mümkün
+m284	Etkin utun arayüzleri (UP+RUNNING+inet): %s
+m285	utun üzerinden varsayılan rota (IPv4 netstat -f inet): %s
+m286	utun üzerinden varsayılan rota (route get): %s
+m287	\n>> DNS sorunlarının olası nedenleri
+m288	Sezgisel analizle belirgin bir neden bulunamadı
+m289	\n>> RAPOR EKSİK: kontrol sınırlamaları
+m290	\n>> Bilginize (sorun değil)
+m291	Kontrol sonucu
+m292	Doğrudan (ping, host, curl, proxy'siz uygulamalar): ana bilgisayar açılıyor
+m293	Doğrudan (ping, host, curl, proxy'siz uygulamalar): ana bilgisayar açılmıyor
+m294	%s sistem proxy'si üzerinden (tarayıcılar): ana bilgisayar açılıyor
+m295	%s sistem proxy'si üzerinden (tarayıcılar): ana bilgisayar açılmıyor
+m296	Sezgisel analizle belirgin bir DNS sorunu bulunamadı.
+m297	Olası sorunlar
+m298	Bilginize (sorun değil)
+m299	Rapor eksik: bazı kontroller yapılmadı
+m300	Rapor
+m301	Kaydedildi: %s%s%s
+m302	Disk erişimi
+m303	%s için Tam Disk Erişimi yalnızca betik çalışırken gerekliydi.
+m304	Kapatabilirsiniz: Sistem Ayarları > Gizlilik ve Güvenlik > Tam Disk Erişimi > %s seçeneğini kapatın.
