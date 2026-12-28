@@ -45,6 +45,8 @@ teardown() {
   grep -q '>> EVIDENCE_MATRIX' "$OUT_FILE"
   grep -q 'PRIMARY_CLASSIFICATION=' "$OUT_FILE"
   grep -q '>> EXTERNAL_DNS_PROBE' "$OUT_FILE"
+  grep -q '>> INTERFACE_IP_ADDRESSES' "$OUT_FILE"
+  grep -q '>> EXTERNAL_IP' "$OUT_FILE"
   grep -q '>> CROSS_RESOLVER_CONSISTENCY' "$OUT_FILE"
   grep -q 'external_probe_skipped=' "$OUT_FILE"
 }
@@ -60,6 +62,7 @@ teardown() {
   [ "$status" -eq 0 ]
   [ -f "$OUT_FILE" ]
   grep -q '>> EXTERNAL_DNS_PROBE' "$OUT_FILE"
+  grep -q '>> EXTERNAL_IP' "$OUT_FILE"
   grep -q 'skipped=yes reason=disabled_by_flag' "$OUT_FILE"
   grep -q 'external_probe_skipped=yes' "$OUT_FILE"
   ! grep -q 'external_resolvers_ok=' "$OUT_FILE"

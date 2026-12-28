@@ -51,7 +51,7 @@ bash /tmp/macos-dns-test.sh
 Язык интерфейса и отчёта выбирается по языку macOS: русский или английский. Принудительно: `DNS_DIAG_LANG=en` или `DNS_DIAG_LANG=ru` перед командой запуска.
 
 > [!WARNING]
-> **Перед отправкой отчёта** просмотрите его: там есть внутренние IP, имена хостов, пути и фрагменты системных логов.
+> **Перед отправкой отчёта** просмотрите его: там есть локальные и внешние IP-адреса, имена хостов, пути и фрагменты системных логов. Перед началом сбора скрипт показывает список собираемых данных и запрашивает согласие на создание отчёта (при `--yes` подтверждается автоматически).
 
 ## Что вы получите
 
@@ -117,7 +117,7 @@ HUMAN_STATUS=ТЕСТ ЧАСТИЧНО ПРОЙДЕН: хост доступен
 
 Выдавать доступ не обязательно: диагностика продолжится, а шаг `7/12` будет помечен как неполный в консоли и в отчёте (`APP_CONFIG_SCAN_ACCESS` и блок «ОТЧЁТ НЕПОЛНЫЙ»). Сбросить ранее выданные Terminal разрешения: `tccutil reset All com.apple.Terminal`.
 
-**Внешние запросы.** По умолчанию скрипт обращается к публичным DNS/HTTPS-сервисам Cloudflare (`1.1.1.1`, `cloudflare-dns.com`) и Google (`8.8.8.8`, `dns.google`) для независимой проверки резолвинга. Отключается флагом `--no-external-dns`.
+**Внешние запросы.** По умолчанию скрипт обращается к публичным DNS/HTTPS-сервисам Cloudflare (`1.1.1.1`, `cloudflare-dns.com`) и Google (`8.8.8.8`, `dns.google`) для независимой проверки резолвинга, а также к российским (`yandex.ru`, `2ip.ru`, `ip.beget.ru`, `ip.mail.ru`) и глобальным (`1.1.1.1`, `api.ipify.org`, `ifconfig.me`, `icanhazip.com`) сервисам для определения внешнего IP-адреса (напрямую и через системный прокси). Отключается флагом `--no-external-dns`.
 
 ## Требования
 
@@ -143,7 +143,7 @@ HUMAN_STATUS=ТЕСТ ЧАСТИЧНО ПРОЙДЕН: хост доступен
 | `--domain=<host>` | не спрашивать домен |
 | `--yes` | отвечать «да» на все вопросы (в т.ч. установку Homebrew/python3) и не задавать вопросов о доступе к папкам |
 | `--output=<path>` | путь к файлу отчёта вместо `./<user>_<host>_dns_diag_<ts>.txt` |
-| `--no-external-dns` | не обращаться к внешним DNS/DoH (Cloudflare, Google) |
+| `--no-external-dns` | не обращаться к внешним DNS/DoH (Cloudflare, Google) и сервисам определения внешнего IP |
 | `--no-open` | не открывать Finder с отчётом после завершения |
 | `--verify-integrity` | перед запуском сверить sha256 скрипта с `checksums.txt` (только из локального клона, см. ниже) |
 
@@ -173,6 +173,7 @@ bats tests/*.bats
 | `hypotheses.bats` | движок гипотез и уровни уверенности |
 | `split_dns.bats` | NXDOMAIN от локального DNS при split-DNS через VPN |
 | `external_consistency.bats` | сверка ответов внешних и системных резолверов |
+| `device_ips.bats` | согласие на сбор отчёта, разбор локальных IPv4/IPv6 + APIPA, внешние IP (российский и глобальный пулы, прокси) |
 | `dpi_bypass.bats` | PF-перенаправления в анкерах и сигнатуры DPI-обходов |
 | `app_config_scan.bats` | поиск конфигов на шаге 7, недоступные папки и запрос доступа |
 | `regex_regression.bats` | разбор `scutil --dns` |
@@ -220,7 +221,7 @@ What happens:
 6. If Full Disk Access for the terminal was granted during this run, the script reminds you to turn it off again.
 
 > [!WARNING]
-> **Review the report before sending it**: it contains internal IP addresses, host names, paths and fragments of system logs.
+> **Review the report before sending it**: it contains local and external IP addresses, host names, paths and fragments of system logs. Before collecting data, the script lists what will be gathered and asks for consent to create the report (`--yes` confirms automatically).
 
 ### What you get
 
@@ -246,7 +247,7 @@ Beyond the usual checks the script finds PF routing bypasses (`route-to`, `rdr`,
 
 Granting access is optional: the diagnostics continue and step `7/12` is marked incomplete in the console and in the report (`APP_CONFIG_SCAN_ACCESS` and the REPORT INCOMPLETE block). Reset permissions granted to Terminal earlier: `tccutil reset All com.apple.Terminal`.
 
-**External requests.** By default the script contacts public Cloudflare (`1.1.1.1`, `cloudflare-dns.com`) and Google (`8.8.8.8`, `dns.google`) services for independent resolution checks. Disable with `--no-external-dns`.
+**External requests.** By default the script contacts public Cloudflare (`1.1.1.1`, `cloudflare-dns.com`) and Google (`8.8.8.8`, `dns.google`) services for independent resolution checks, as well as Russian (`yandex.ru`, `2ip.ru`, `ip.beget.ru`, `ip.mail.ru`) and global (`1.1.1.1`, `api.ipify.org`, `ifconfig.me`, `icanhazip.com`) IP lookup services (directly and via the system proxy). Disable with `--no-external-dns`.
 
 ### Requirements
 
@@ -272,7 +273,7 @@ Without flags the script is interactive. For automation:
 | `--domain=<host>` | do not ask for the domain |
 | `--yes` | answer "yes" to every question (including installing Homebrew/python3) and skip the folder-access questions |
 | `--output=<path>` | report path instead of `./<user>_<host>_dns_diag_<ts>.txt` |
-| `--no-external-dns` | do not contact external DNS/DoH (Cloudflare, Google) |
+| `--no-external-dns` | do not contact external DNS/DoH (Cloudflare, Google) or external IP lookup services |
 | `--no-open` | do not open Finder with the report when finished |
 | `--verify-integrity` | compare the script's sha256 with `checksums.txt` before running (local clone only) |
 

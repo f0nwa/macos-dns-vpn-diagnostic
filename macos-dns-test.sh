@@ -1,11 +1,11 @@
 #!/bin/bash
 # Description: Полная диагностика DNS/VPN/Proxy на macOS с классификацией причин и e2e-проверкой.
 # Author: f0nwa
-# Last Modified: 2026-10-12
+# Last Modified: 2026-12-29
 
 set -u
 
-SCRIPT_VERSION="2026-10-12"
+SCRIPT_VERSION="2026-12-29"
 
 # Язык интерфейса и отчёта: DNS_DIAG_LANG=ru|en, иначе по языку macOS (русский или английский).
 # tx "english" "русский" печатает строку на выбранном языке.
@@ -63,7 +63,7 @@ Usage: macos-dns-test.sh [--domain=<host>] [--yes] [--output=<path>] [--verify-i
                         рядом со скриптом; для one-liner "curl | bash" эта проверка
                         недоступна, см. README).
   --no-external-dns     Не делать дополнительные запросы к независимым внешним DNS/DoH
-                        (1.1.1.1, 8.8.8.8, Cloudflare/Google DoH).
+                        (1.1.1.1, 8.8.8.8, Cloudflare/Google DoH) и сервисам определения внешнего IP.
   --no-open             Не открывать Finder с выделенным отчётом после завершения.
 
 Без флагов скрипт работает как раньше, в интерактивном режиме.
@@ -79,7 +79,7 @@ Usage: macos-dns-test.sh [--domain=<host>] [--yes] [--output=<path>] [--verify-i
                         (needs a local clone: scripts/integrity-lib.sh must sit next to the script;
                         not available for the "curl | bash" one-liner, see the README).
   --no-external-dns     Do not make extra queries to independent external DNS/DoH
-                        (1.1.1.1, 8.8.8.8, Cloudflare/Google DoH).
+                        (1.1.1.1, 8.8.8.8, Cloudflare/Google DoH) or external IP lookup services.
   --no-open             Do not open Finder with the report highlighted when finished.
 
 Without flags the script runs interactively.
@@ -182,7 +182,7 @@ ok() {
 }
 
 # Читаем интерактивные ответы из TTY, даже если скрипт запускается из pipe.
-if [ -r /dev/tty ]; then
+if [ "${DNS_DIAG_NO_TTY:-0}" != "1" ] && [ -r /dev/tty ]; then
   exec 3</dev/tty
 else
   exec 3<&0
@@ -324,17 +324,6 @@ if [ -n "$FLAG_OUTPUT" ]; then
   OUT="$FLAG_OUTPUT"
 else
   OUT="$(pwd)/${USER_TAG}_${HOST_TAG}_dns_diag_${TS_TAG}.txt"
-fi
-echo "$(tx ">> DNS+VPN/Proxy full diagnostics ($(date))" ">> DNS+VPN/Прокси Диагностика Полная ($(date))")" > "$OUT"
-echo -e "\n>> RAW_APPENDIX" >> "$OUT"
-
-title "$(tx "DNS / VPN / Proxy diagnostics for macOS" "Диагностика DNS / VPN / Прокси на macOS")"
-info "$(tx "User: ${USER_TAG}" "Пользователь: ${USER_TAG}")"
-info "$(tx "Host: ${HOST_TAG}   Script version: ${SCRIPT_VERSION}" "Хост: ${HOST_TAG}   Версия скрипта: ${SCRIPT_VERSION}")"
-
-if [ "${EUID:-$(id -u)}" -ne 0 ]; then
-  echo -e "\n>> PRIVILEGE_NOTICE" >> "$OUT"
-  echo "run_mode=non_root; elevated_steps_require_sudo=yes" >> "$OUT"
 fi
 
 CAUSES=()
@@ -1463,6 +1452,7 @@ run_tunnel_overlay_check() {
 
   PROXY_E2E_VERDICT="not_run"
   PROXY_ENDPOINT=""
+  PROXY_URL=""
   echo -e "\n>> TUNNEL_OVERLAY" >> "$OUT"
 
   parsed="$(printf '%s\n' "${SCUTIL_PROXY_RAW:-}" | parse_scutil_proxy)"
@@ -1496,6 +1486,7 @@ run_tunnel_overlay_check() {
     endpoint="$phost:$pport"
     PROXY_ENDPOINT="$endpoint"
     if [ "$kind" = "socks" ]; then proxy_url="socks5h://$endpoint"; else proxy_url="http://$endpoint"; fi
+    PROXY_URL="$proxy_url"
     owner_desc="$(tx "remote proxy" "удалённый прокси")"
     if proxy_host_is_local "$phost"; then
       owner_desc="$(tx "unknown (nobody found listening on the port)" "неизвестно (слушатель порта не найден)")"
@@ -2459,6 +2450,287 @@ render_evidence_sections() {
   fi
 }
 
+parse_ifconfig_ips() {
+  # Извлекает IPv4 и IPv6 адреса всех активных (UP+RUNNING) интерфейсов кроме lo0.
+  # Формат вывода (TSV): iface \t ipv4_csv \t ipv6_global_csv \t ipv6_linklocal_csv
+  awk '
+    function flush_iface() {
+      if (iface == "" || iface == "lo0" || !active) return
+      if (v4 == "" && v6g == "" && v6l == "") return
+      print iface "\t" (v4 == "" ? "none" : v4) "\t" (v6g == "" ? "none" : v6g) "\t" (v6l == "" ? "none" : v6l)
+    }
+    /^[[:alnum:]_.-]+:/ {
+      flush_iface()
+      iface = $1
+      sub(/:.*/, "", iface)
+      active = ($0 ~ /UP/ && $0 ~ /RUNNING/) ? 1 : 0
+      v4 = ""; v6g = ""; v6l = ""
+      next
+    }
+    active && /^[[:space:]]*inet / {
+      ip = $2
+      if (ip != "") v4 = (v4 == "" ? ip : v4 "," ip)
+    }
+    active && /^[[:space:]]*inet6 / {
+      ip = $2
+      sub(/%.*/, "", ip)
+      if (ip != "") {
+        if (tolower(ip) ~ /^fe80:/) v6l = (v6l == "" ? ip : v6l "," ip)
+        else v6g = (v6g == "" ? ip : v6g "," ip)
+      }
+    }
+    END { flush_iface() }
+  '
+}
+
+ip_is_apipa() {
+  case "${1:-}" in
+    169.254.*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+extract_valid_ip() {
+  # Извлекает валидный IPv4 или IPv6 из ответа сервиса определения внешнего IP:
+  # поддерживает plain-text ("1.2.3.4"), JSON-строку ("\"1.2.3.4\"") и trace ("ip=1.2.3.4").
+  local raw="${1:-}" cand=""
+  if [ -z "$raw" ] && [ ! -t 0 ]; then
+    raw="$(cat)"
+  fi
+  if printf '%s' "$raw" | grep -Eiq '<html|<!doctype|<head|<body'; then
+    return 1
+  fi
+  cand="$(printf '%s\n' "$raw" | awk -F'=' '$1=="ip"{print $2; exit}')"
+  if [ -z "$cand" ]; then
+    cand="$(printf '%s\n' "$raw" | tr -d '\r"' | awk 'NF{print $1; exit}')"
+  else
+    cand="$(printf '%s' "$cand" | tr -d '\r" \t')"
+  fi
+  [ -n "$cand" ] || return 1
+  if printf '%s\n' "$cand" | awk -F'.' 'NF==4 && $1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/ && $3 ~ /^[0-9]+$/ && $4 ~ /^[0-9]+$/ && $1+0<=255 && $2+0<=255 && $3+0<=255 && $4+0<=255 {ok=1} END{exit !ok}'; then
+    printf '%s\n' "$cand"
+    return 0
+  fi
+  if printf '%s\n' "$cand" | awk 'length($0) >= 2 && length($0) <= 45 && $0 ~ /^[0-9a-fA-F:]+$/ {c=$0; if (gsub(/:/, ":", c) >= 2) ok=1} END{exit !ok}'; then
+    printf '%s\n' "$cand"
+    return 0
+  fi
+  return 1
+}
+
+external_ip_fetch_url() {
+  local url="$1" proxy_url="${2:-}"
+  if [ -n "$proxy_url" ]; then
+    curl -sS --proxy "$proxy_url" --connect-timeout 2 --max-time 3 -A "curl/8.0" "$url" 2>&1
+  else
+    curl -sS --noproxy '*' --connect-timeout 2 --max-time 3 -A "curl/8.0" "$url" 2>&1
+  fi
+}
+
+probe_external_ip_pool() {
+  # Перебирает URL пула до первого валидного IP.
+  local pool="$1" proxy_url="$2"
+  shift 2
+  local url raw ip reason found_ip="none" found_url="none" ec
+  for url in "$@"; do
+    raw="$(external_ip_fetch_url "$url" "$proxy_url")"
+    ec=$?
+    if [ "$ec" -eq 0 ] && ip="$(extract_valid_ip "$raw")"; then
+      printf 'attempt|%s|%s|ok|%s\n' "$pool" "$url" "$ip"
+      found_ip="$ip"
+      found_url="$url"
+      break
+    fi
+    if [ "$ec" -ne 0 ]; then
+      reason="curl_exit_${ec}"
+    elif [ -z "$raw" ]; then
+      reason="empty_response"
+    else
+      reason="invalid_ip_response"
+    fi
+    printf 'attempt|%s|%s|fail|%s\n' "$pool" "$url" "$reason"
+  done
+  printf 'result|%s|%s|%s\n' "$pool" "$found_ip" "$found_url"
+}
+
+run_external_ip_probes() {
+  # Определяет внешний (публичный) IP устройства через российский и глобальный пулы
+  # (напрямую, а если включён системный прокси — дополнительно через прокси).
+  local ru_urls global_urls out_ru out_gl ru_ip ru_src gl_ip gl_src
+  local out_pru out_pgl pru_ip pru_src pgl_ip pgl_src direct_ref proxy_ref
+  local kind pool url status detail
+
+  echo -e "\n>> EXTERNAL_IP" >> "$OUT"
+  if [ "${FLAG_NO_EXTERNAL_DNS:-0}" = "1" ]; then
+    echo "skipped=yes reason=disabled_by_flag" >> "$OUT"
+    emit_fact ip external_ip_skipped yes "disabled_by_flag(--no-external-dns)"
+    return 0
+  fi
+  if ! command -v curl >/dev/null 2>&1; then
+    echo "skipped=yes reason=curl_missing" >> "$OUT"
+    emit_fact ip external_ip_skipped yes "curl_missing"
+    return 0
+  fi
+  emit_fact ip external_ip_skipped no "enabled"
+
+  ru_urls=(
+    "https://yandex.ru/internet/api/v0/ip"
+    "https://2ip.ru"
+    "https://ip.beget.ru"
+    "https://ip.mail.ru"
+  )
+  global_urls=(
+    "https://1.1.1.1/cdn-cgi/trace"
+    "https://api.ipify.org"
+    "https://ifconfig.me/ip"
+    "https://icanhazip.com"
+  )
+
+  out_ru="$(probe_external_ip_pool ru "" "${ru_urls[@]}")"
+  out_gl="$(probe_external_ip_pool global "" "${global_urls[@]}")"
+
+  while IFS='|' read -r kind pool url status detail; do
+    [ "$kind" = "attempt" ] && echo "probe mode=direct pool=$pool url=$url status=$status detail=$detail" >> "$OUT"
+  done <<< "$out_ru"
+  while IFS='|' read -r kind pool url status detail; do
+    [ "$kind" = "attempt" ] && echo "probe mode=direct pool=$pool url=$url status=$status detail=$detail" >> "$OUT"
+  done <<< "$out_gl"
+
+  ru_ip="$(printf '%s\n' "$out_ru" | awk -F'|' '$1=="result"{print $3; exit}')"
+  ru_src="$(printf '%s\n' "$out_ru" | awk -F'|' '$1=="result"{print $4; exit}')"
+  gl_ip="$(printf '%s\n' "$out_gl" | awk -F'|' '$1=="result"{print $3; exit}')"
+  gl_src="$(printf '%s\n' "$out_gl" | awk -F'|' '$1=="result"{print $4; exit}')"
+  ru_ip="${ru_ip:-none}"; ru_src="${ru_src:-none}"
+  gl_ip="${gl_ip:-none}"; gl_src="${gl_src:-none}"
+
+  echo "direct_ru_ip=$ru_ip source=$ru_src" >> "$OUT"
+  echo "direct_global_ip=$gl_ip source=$gl_src" >> "$OUT"
+  emit_fact ip external_direct_ru "$ru_ip" "$ru_src"
+  emit_fact ip external_direct_global "$gl_ip" "$gl_src"
+
+  if [ "$ru_ip" != "none" ] && [ "$gl_ip" != "none" ]; then
+    if [ "$ru_ip" != "$gl_ip" ]; then
+      echo "direct_split=yes" >> "$OUT"
+      emit_fact ip external_direct_split yes "ru=$ru_ip;global=$gl_ip"
+      add_note "$(tx "External IP differs between Russian ($ru_ip) and global ($gl_ip) services: split routing / VPN is active" "Внешний IP различается для российских ($ru_ip) и глобальных ($gl_ip) сервисов: работает split-маршрутизация / VPN")"
+    else
+      echo "direct_split=no" >> "$OUT"
+      emit_fact ip external_direct_split no "ru=$ru_ip;global=$gl_ip"
+    fi
+  else
+    echo "direct_split=unknown" >> "$OUT"
+  fi
+
+  if [ -n "${PROXY_URL:-}" ]; then
+    out_pru="$(probe_external_ip_pool ru "$PROXY_URL" "${ru_urls[@]}")"
+    out_pgl="$(probe_external_ip_pool global "$PROXY_URL" "${global_urls[@]}")"
+    while IFS='|' read -r kind pool url status detail; do
+      [ "$kind" = "attempt" ] && echo "probe mode=proxy pool=$pool url=$url status=$status detail=$detail" >> "$OUT"
+    done <<< "$out_pru"
+    while IFS='|' read -r kind pool url status detail; do
+      [ "$kind" = "attempt" ] && echo "probe mode=proxy pool=$pool url=$url status=$status detail=$detail" >> "$OUT"
+    done <<< "$out_pgl"
+    pru_ip="$(printf '%s\n' "$out_pru" | awk -F'|' '$1=="result"{print $3; exit}')"
+    pru_src="$(printf '%s\n' "$out_pru" | awk -F'|' '$1=="result"{print $4; exit}')"
+    pgl_ip="$(printf '%s\n' "$out_pgl" | awk -F'|' '$1=="result"{print $3; exit}')"
+    pgl_src="$(printf '%s\n' "$out_pgl" | awk -F'|' '$1=="result"{print $4; exit}')"
+    pru_ip="${pru_ip:-none}"; pru_src="${pru_src:-none}"
+    pgl_ip="${pgl_ip:-none}"; pgl_src="${pgl_src:-none}"
+
+    echo "proxy_endpoint=${PROXY_ENDPOINT:-$PROXY_URL}" >> "$OUT"
+    echo "proxy_ru_ip=$pru_ip source=$pru_src" >> "$OUT"
+    echo "proxy_global_ip=$pgl_ip source=$pgl_src" >> "$OUT"
+    emit_fact ip external_proxy_ru "$pru_ip" "$pru_src"
+    emit_fact ip external_proxy_global "$pgl_ip" "$pgl_src"
+
+    direct_ref="$gl_ip"; [ "$direct_ref" = "none" ] && direct_ref="$ru_ip"
+    proxy_ref="$pgl_ip"; [ "$proxy_ref" = "none" ] && proxy_ref="$pru_ip"
+    if [ "$direct_ref" != "none" ] && [ "$proxy_ref" != "none" ]; then
+      if [ "$direct_ref" != "$proxy_ref" ]; then
+        echo "proxy_differs_from_direct=yes" >> "$OUT"
+        emit_fact ip external_proxy_differs yes "direct=$direct_ref;proxy=$proxy_ref"
+        add_note "$(tx "External IP via system proxy ${PROXY_ENDPOINT:-$PROXY_URL} ($proxy_ref) differs from direct ($direct_ref): browsers exit through a different address" "Внешний IP через системный прокси ${PROXY_ENDPOINT:-$PROXY_URL} ($proxy_ref) отличается от прямого ($direct_ref): браузеры выходят с другого адреса")"
+      else
+        echo "proxy_differs_from_direct=no" >> "$OUT"
+        emit_fact ip external_proxy_differs no "direct=$direct_ref;proxy=$proxy_ref"
+      fi
+    else
+      echo "proxy_differs_from_direct=unknown" >> "$OUT"
+    fi
+  fi
+}
+
+print_device_ips() {
+  local def_if if_rows row ui v4 v6g v6l tag addr_str
+  local ext_skipped ru_ip gl_ip pru_ip pgl_ip
+  def_if="$(fact_value route default_interface)"
+  title "$(tx "Device IP addresses" "IP-адреса устройства")"
+
+  if_rows="$(awk -F'\t' '$2=="ip"&&$3=="iface_addr"{print $4}' "$FACTS_FILE")"
+  if [ -n "$if_rows" ]; then
+    while IFS= read -r row; do
+      [ -z "$row" ] && continue
+      ui="$(printf '%s' "$row" | sed -n 's/^iface=\([^;]*\);.*/\1/p')"
+      v4="$(printf '%s' "$row" | sed -n 's/.*;ipv4=\([^;]*\);.*/\1/p')"
+      v6g="$(printf '%s' "$row" | sed -n 's/.*;ipv6=\([^;]*\);.*/\1/p')"
+      v6l="$(printf '%s' "$row" | sed -n 's/.*;ipv6_ll=\([^;]*\)$/\1/p')"
+      # В краткой сводке пропускаем служебные интерфейсы без IPv4 и без глобального IPv6 (только fe80::),
+      # кроме интерфейса маршрута по умолчанию.
+      if [ "$v4" = "none" ] && [ "$v6g" = "none" ] && [ "$ui" != "$def_if" ]; then
+        continue
+      fi
+      addr_str=""
+      [ "$v4" != "none" ] && addr_str="$v4"
+      if [ "$v6g" != "none" ]; then
+        addr_str="${addr_str:+$addr_str, }$v6g"
+      elif [ -z "$addr_str" ] && [ "$v6l" != "none" ]; then
+        addr_str="$v6l"
+      fi
+      tag=""
+      if [ "$ui" = "$def_if" ]; then
+        tag="$(tx " (default route)" " (маршрут по умолчанию)")"
+      elif printf '%s' "$ui" | grep -q '^utun'; then
+        tag="$(tx " (tunnel)" " (туннель)")"
+      fi
+      info "$(tx "Local" "Локальный") $ui$tag: ${addr_str:-none}"
+    done <<< "$if_rows"
+  else
+    info "$(tx "Local interface IPs: not detected" "Локальные IP интерфейсов: не определены")"
+  fi
+
+  ext_skipped="$(fact_value ip external_ip_skipped)"
+  if [ "$ext_skipped" = "yes" ]; then
+    info "$(tx "External IP: skipped (--no-external-dns or curl unavailable)" "Внешний IP: пропущено (--no-external-dns или нет curl)")"
+    return 0
+  fi
+
+  ru_ip="$(fact_value ip external_direct_ru)"
+  gl_ip="$(fact_value ip external_direct_global)"
+  ru_ip="${ru_ip:-none}"; gl_ip="${gl_ip:-none}"
+  if [ "$ru_ip" != "none" ] && [ "$gl_ip" != "none" ]; then
+    if [ "$ru_ip" = "$gl_ip" ]; then
+      info "$(tx "External (direct, RU & global): $gl_ip" "Внешний (напрямую, РФ и глобальный): $gl_ip")"
+    else
+      info "$(tx "External (direct, RU / global): $ru_ip / $gl_ip (differ — split routing)" "Внешний (напрямую, РФ / глобальный): $ru_ip / $gl_ip (различаются — split-маршрутизация)")"
+    fi
+  elif [ "$ru_ip" != "none" ] || [ "$gl_ip" != "none" ]; then
+    info "$(tx "External (direct, RU / global): $ru_ip / $gl_ip" "Внешний (напрямую, РФ / глобальный): $ru_ip / $gl_ip")"
+  else
+    warn "$(tx "External (direct): unavailable from both Russian and global services" "Внешний (напрямую): не удалось определить ни через российские, ни через глобальные сервисы")"
+  fi
+
+  if [ -n "${PROXY_ENDPOINT:-}" ]; then
+    pru_ip="$(fact_value ip external_proxy_ru)"
+    pgl_ip="$(fact_value ip external_proxy_global)"
+    pru_ip="${pru_ip:-none}"; pgl_ip="${pgl_ip:-none}"
+    if [ "$pru_ip" != "none" ] && [ "$pgl_ip" != "none" ] && [ "$pru_ip" = "$pgl_ip" ]; then
+      info "$(tx "External (via proxy $PROXY_ENDPOINT): $pgl_ip" "Внешний (через прокси $PROXY_ENDPOINT): $pgl_ip")"
+    else
+      info "$(tx "External (via proxy $PROXY_ENDPOINT, RU / global): $pru_ip / $pgl_ip" "Внешний (через прокси $PROXY_ENDPOINT, РФ / глобальный): $pru_ip / $pgl_ip")"
+    fi
+  fi
+}
+
 print_tunnel_roles() {
   # Консольный блок «Туннели и прокси»: роль каждого для проверяемого домена.
   # Показываем, когда сторон больше одной или найден конфликт.
@@ -2485,6 +2757,20 @@ print_tunnel_roles() {
   done <<< "$roles"
 }
 
+confirm_report_consent() {
+  title "$(tx "Data collected for the diagnostic report" "Какие данные будут собраны в отчёт")"
+  info "$(tx "Network settings: DNS, system proxies, routing table, and PF firewall rules" "Сетевые настройки: DNS, системные прокси, таблица маршрутов и правила PF")"
+  info "$(tx "Device IP addresses: local interface IPs (IPv4/IPv6, gateway, DHCP) and external public IPs via Russian and global services" "IP-адреса устройства: локальные адреса интерфейсов (IPv4/IPv6, шлюз, DHCP) и внешние публичные IP через российские и глобальные сервисы")"
+  info "$(tx "VPN/proxy apps: running processes, launch services, and config folder names (file contents are not read)" "VPN/прокси-приложения: запущенные процессы, службы и имена папок конфигов (содержимое файлов не читается)")"
+  info "$(tx "Diagnostics: filtered DNS/NetworkExtension logs and a brief DNS packet capture" "Диагностика: фильтрованные логи DNS/NetworkExtension и краткий захват DNS-пакетов")"
+  info "$(tx "The report is saved only locally ($OUT) and is never uploaded automatically. Keep in mind it contains your IP addresses before sharing it." "Отчёт сохраняется только локально ($OUT) и никуда не отправляется автоматически. Учитывайте, что он содержит ваши IP-адреса, прежде чем пересылать его.")"
+  if ! ask_yes_no "$(tx "Do you agree to collect these data and create the report?" "Вы согласны на сбор этих данных и создание отчёта?")" y; then
+    info "$(tx "Cancelled: no report file was created." "Отменено: файл отчёта не создан.")"
+    return 1
+  fi
+  return 0
+}
+
 TEST_DOMAIN=""
 if [ -n "$FLAG_DOMAIN" ]; then
   INPUT_DOMAIN_TRIMMED="$(printf '%s' "$FLAG_DOMAIN" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
@@ -2493,7 +2779,24 @@ if [ -n "$FLAG_DOMAIN" ]; then
     exit 2
   fi
   TEST_DOMAIN="$INPUT_DOMAIN_TRIMMED"
-else
+fi
+
+title "$(tx "DNS / VPN / Proxy diagnostics for macOS" "Диагностика DNS / VPN / Прокси на macOS")"
+info "$(tx "User: ${USER_TAG}" "Пользователь: ${USER_TAG}")"
+info "$(tx "Host: ${HOST_TAG}   Script version: ${SCRIPT_VERSION}" "Хост: ${HOST_TAG}   Версия скрипта: ${SCRIPT_VERSION}")"
+
+if ! confirm_report_consent; then
+  exit 0
+fi
+
+echo "$(tx ">> DNS+VPN/Proxy full diagnostics ($(date))" ">> DNS+VPN/Прокси Диагностика Полная ($(date))")" > "$OUT"
+echo -e "\n>> RAW_APPENDIX" >> "$OUT"
+if [ "${EUID:-$(id -u)}" -ne 0 ]; then
+  echo -e "\n>> PRIVILEGE_NOTICE" >> "$OUT"
+  echo "run_mode=non_root; elevated_steps_require_sudo=yes" >> "$OUT"
+fi
+
+if [ -z "$TEST_DOMAIN" ]; then
   printf '\n%s?%s %s%s%s\n' "$CYAN" "$RESET" "$BOLD" "$(tx "Domain to check" "Домен для проверки DNS")" "$RESET"
   info "$(tx "Latin or Cyrillic letters, in the name.zone format (for example example.com)." "Латиницей или кириллицей, в формате name.zone (например example.com).")"
   while :; do
@@ -2641,6 +2944,7 @@ printf '%s\n' "$SCUTIL_PROXY_RAW" >> "$OUT"
 SYSTEM_PROXY_LOCAL_PORTS="$(printf '%s\n' "$SCUTIL_PROXY_RAW" | parse_scutil_proxy | awk -F'|' '($1=="http"||$1=="https"||$1=="socks") && ($2 ~ /^127\./ || $2=="localhost" || $2=="::1"){print $3}' | sort -u)"
 PROXY_E2E_VERDICT="not_run"
 PROXY_ENDPOINT=""
+PROXY_URL=""
 PROXY_SERVICES=""
 SCUTIL_NS_COUNT="$(printf '%s\n' "$SCUTIL_DNS_RAW" | awk '/nameserver\[[0-9]+\]/{c++} END{print c+0}')"
 emit_fact resolver nameserver_count "$SCUTIL_NS_COUNT" "scutil --dns"
@@ -2777,6 +3081,7 @@ networksetup -listallnetworkservices 2>/dev/null | sed '1d' >> "$OUT"
 while IFS= read -r svc; do
   [ -z "$svc" ] && continue
   echo -e "$(tx "\n--- Service: $svc ---" "\n--- Сервис: $svc ---")" >> "$OUT"
+  networksetup -getinfo "$svc" >> "$OUT" 2>&1
   networksetup -getdnsservers "$svc" >> "$OUT" 2>&1
   networksetup -getwebproxy "$svc" >> "$OUT" 2>&1
   networksetup -getsecurewebproxy "$svc" >> "$OUT" 2>&1
@@ -2850,6 +3155,26 @@ else
 fi
 if [ -n "$DEFAULT_UTUNS_ANY" ] && [ -z "$DEFAULT_UTUNS_V4" ]; then
   echo "$(tx "note=utun in default seen only in the general/IPv6-heavy netstat view; this can be normal for macOS" "note=utun в default замечены только в общем/часто IPv6 представлении netstat; это может быть штатно для macOS")" >> "$OUT"
+fi
+
+echo -e "$(tx "\n>> INTERFACE_IP_ADDRESSES (active IPv4/IPv6)" "\n>> INTERFACE_IP_ADDRESSES (активные IPv4/IPv6)")" >> "$OUT"
+IFACE_IP_INVENTORY="$(ifconfig 2>/dev/null | parse_ifconfig_ips)"
+if [ -n "$IFACE_IP_INVENTORY" ]; then
+  while IFS=$'\t' read -r ui v4 v6g v6l; do
+    [ -z "${ui:-}" ] && continue
+    echo "$ui ipv4=$v4 ipv6=$v6g ipv6_linklocal=$v6l" >> "$OUT"
+    emit_fact ip iface_addr "iface=$ui;ipv4=$v4;ipv6=$v6g;ipv6_ll=$v6l" "ifconfig"
+    if [ -n "${DEFAULT_ROUTE_IF:-}" ] && [ "$ui" = "$DEFAULT_ROUTE_IF" ]; then
+      emit_fact ip default_iface_ipv4 "$v4" "ifconfig"
+      emit_fact ip default_iface_ipv6 "$v6g" "ifconfig"
+      if ip_is_apipa "${v4%%,*}"; then
+        emit_fact ip default_iface_apipa yes "ifconfig"
+        add_cause "$(tx "Default interface $ui has a link-local address ($v4): DHCP did not assign an IP" "На основном интерфейсе $ui link-local адрес ($v4): DHCP не выдал IP-адрес")"
+      fi
+    fi
+  done <<< "$IFACE_IP_INVENTORY"
+else
+  echo "none" >> "$OUT"
 fi
 
 echo -e "$(tx "\n>> UTUN interfaces (inventory)" "\n>> UTUN интерфейсы (inventory)")" >> "$OUT"
@@ -3154,6 +3479,7 @@ classify_external_probe_for_internal_domain
 run_cross_resolver_consistency_check
 run_e2e_curl_probe "$TEST_DOMAIN" "$TEST_DOMAIN_QUERY"
 run_tunnel_overlay_check "$TEST_DOMAIN" "$TEST_DOMAIN_QUERY"
+run_external_ip_probes
 render_dual_mode_sections
 render_evidence_sections
 
@@ -3203,6 +3529,7 @@ if [ "$PROXY_E2E_VERDICT" != "not_run" ]; then
   fi
 fi
 print_tunnel_roles
+print_device_ips
 if [ "${#CAUSES[@]}" -eq 0 ]; then
   ok "$(tx "No obvious DNS problems found by the heuristics." "Не найдено явных проблем с DNS по эвристике.")"
 else
