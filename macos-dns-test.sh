@@ -1,11 +1,11 @@
 #!/bin/bash
 # Description: Полная диагностика DNS/VPN/Proxy на macOS с классификацией причин и e2e-проверкой.
 # Author: f0nwa
-# Last Modified: 2026-12-29
+# Last Modified: 2026-12-30
 
 set -u
 
-SCRIPT_VERSION="2026-12-29"
+SCRIPT_VERSION="2026-12-30"
 
 # Язык интерфейса и отчёта: DNS_DIAG_LANG=ru|en|zh|tr|es|de, иначе по языку macOS (по умолчанию en).
 # tx "english" "русский" оставлен для обратной совместимости; все строки идут через txm <key> [args...].
@@ -3003,6 +3003,28 @@ parse_scutil_proxy() {
     }'
 }
 
+report_service_proxies() {
+  # macOS хранит адрес и порт даже после отключения прокси. В отчёте
+  # оставляем для него только статус, а включённые прокси и ошибки — целиком.
+  local svc="$1" http https
+  if http="$(networksetup -getwebproxy "$svc" 2>&1)" && [ "${http%%$'\n'*}" = "Enabled: No" ]; then
+    http=off
+  fi
+  if https="$(networksetup -getsecurewebproxy "$svc" 2>&1)" && [ "${https%%$'\n'*}" = "Enabled: No" ]; then
+    https=off
+  fi
+  if [ "${https%%$'\n'*}" = "Enabled: Yes" ] ||
+    networksetup -getsocksfirewallproxy "$svc" 2>/dev/null | grep -q '^Enabled: Yes'; then
+    PROXY_SERVICES="${PROXY_SERVICES:+$PROXY_SERVICES
+}$svc"
+  fi
+  if [ "$http" = off ] && [ "$https" = off ]; then
+    echo "http_proxy=off https_proxy=off"
+  else
+    printf '[HTTP]\n%s\n[HTTPS]\n%s\n' "$http" "$https"
+  fi
+}
+
 select_https_proxy() {
   # stdin: вывод parse_scutil_proxy. Какой прокси macOS-браузер возьмёт для
   # https:// URL: «Защищённый веб-прокси» (HTTPS), иначе SOCKS. HTTP-прокси
@@ -4487,10 +4509,14 @@ extract_valid_ip() {
   fi
   [ -n "$cand" ] || return 1
   if printf '%s\n' "$cand" | awk -F'.' 'NF==4 && $1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/ && $3 ~ /^[0-9]+$/ && $4 ~ /^[0-9]+$/ && $1+0<=255 && $2+0<=255 && $3+0<=255 && $4+0<=255 {ok=1} END{exit !ok}'; then
+    # Некоторые сервисы возвращают 127.0.0.1. Такой ответ не определяет
+    # внешний IP, поэтому продолжаем опрос остальных сервисов пула.
+    ip_is_private "$cand" && return 1
     printf '%s\n' "$cand"
     return 0
   fi
-  if printf '%s\n' "$cand" | awk 'length($0) >= 2 && length($0) <= 45 && $0 ~ /^[0-9a-fA-F:]+$/ {c=$0; if (gsub(/:/, ":", c) >= 2) ok=1} END{exit !ok}'; then
+  # Для внешнего IPv6 принимаем глобальные адреса из 2000::/3.
+  if printf '%s\n' "$cand" | awk 'length($0) <= 45 && $0 ~ /^[23][[:xdigit:]]{3}:[[:xdigit:]:]+$/ {c=$0; if (gsub(/:/, ":", c) >= 2) ok=1} END{exit !ok}'; then
     printf '%s\n' "$cand"
     return 0
   fi
@@ -5060,14 +5086,9 @@ while IFS= read -r svc; do
   echo -e "$(txm m231 "$svc")" >> "$OUT"
   networksetup -getinfo "$svc" >> "$OUT" 2>&1
   networksetup -getdnsservers "$svc" >> "$OUT" 2>&1
-  networksetup -getwebproxy "$svc" >> "$OUT" 2>&1
-  networksetup -getsecurewebproxy "$svc" >> "$OUT" 2>&1
+  report_service_proxies "$svc" >> "$OUT"
   networksetup -getautoproxyurl "$svc" >> "$OUT" 2>&1
   networksetup -getproxybypassdomains "$svc" >> "$OUT" 2>&1
-  if { networksetup -getsecurewebproxy "$svc" 2>/dev/null; networksetup -getsocksfirewallproxy "$svc" 2>/dev/null; } | grep -q '^Enabled: Yes'; then
-    PROXY_SERVICES="${PROXY_SERVICES:+$PROXY_SERVICES
-}$svc"
-  fi
 done < <(networksetup -listallnetworkservices 2>/dev/null | sed '1d')
 
 say_step "$(txm m232)"

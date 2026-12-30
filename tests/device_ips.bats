@@ -10,7 +10,7 @@ SCRIPT_BASH="${SCRIPT_BASH:-/bin/bash}"
 setup() {
   source_fns \
     emit_fact has_fact fact_value \
-    parse_ifconfig_ips ip_is_apipa extract_valid_ip \
+    parse_ifconfig_ips ip_is_apipa ip_is_private extract_valid_ip \
     probe_external_ip_pool run_external_ip_probes print_device_ips
   OUT="$(mktemp)"
   FACTS_FILE="$(mktemp)"
@@ -100,6 +100,38 @@ EOF
   grep -q '>> EXTERNAL_IP' "$OUT"
   grep -q 'skipped=yes reason=disabled_by_flag' "$OUT"
   has_fact ip external_ip_skipped yes
+}
+
+@test "run_external_ip_probes: после localhost берёт следующий адрес и не сообщает о раздельной маршрутизации" {
+  external_ip_fetch_url() {
+    case "$1" in
+      *yandex.ru*) printf '"127.0.0.1"\n' ;;
+      *1.1.1.1*) printf 'ip=203.0.113.9\n' ;;
+      *) printf '203.0.113.9\n' ;;
+    esac
+  }
+  run_external_ip_probes
+  grep -q '^direct_ru_ip=203.0.113.9 source=https://2ip.ru$' "$OUT"
+  grep -q '^direct_split=no$' "$OUT"
+  ! grep -Fq '127.0.0.1' "$OUT"
+  [ "${#NOTES[@]}" -eq 0 ]
+}
+
+@test "run_external_ip_probes: одни локальные ответы не дают внешнего IP напрямую и через прокси" {
+  PROXY_URL="http://127.0.0.1:10809"
+  external_ip_fetch_url() {
+    case "$1" in
+      *yandex.ru*) printf '127.0.0.2\n' ;;
+      *2ip.ru*) printf '0:0:0:0:0:0:0:1\n' ;;
+      *.ru*) printf '::1\n' ;;
+      *) printf 'ip=203.0.113.9\n' ;;
+    esac
+  }
+  run_external_ip_probes
+  has_fact ip external_direct_ru none
+  has_fact ip external_proxy_ru none
+  grep -q '^direct_split=unknown$' "$OUT"
+  [ "${#NOTES[@]}" -eq 0 ]
 }
 
 @test "run_external_ip_probes: фиксирует split-маршрутизацию (РФ != глобальный) и отличие через прокси" {

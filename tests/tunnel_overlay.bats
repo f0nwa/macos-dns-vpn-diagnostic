@@ -10,7 +10,7 @@ FIXTURES="$BATS_TEST_DIRNAME/fixtures"
 
 setup() {
   source_fns emit_fact has_fact fact_value ip_is_private \
-    system_resolver_ips parse_scutil_proxy select_https_proxy proxy_host_is_local \
+    system_resolver_ips parse_scutil_proxy select_https_proxy proxy_host_is_local report_service_proxies \
     proxy_exception_matches parse_utun_owners vpn_app_hint describe_pid route_iface_for \
     detect_route_overlaps utun_owner_of run_proxy_e2e_probe run_tunnel_overlay_check \
     parse_scutil_resolvers effective_resolver_for attribute_resolver_iface client_fix_hint \
@@ -46,6 +46,40 @@ teardown() {
 # add_cause/add_note в скрипте однострочные — extract_fn их не берёт.
 add_cause() { CAUSES+=("$1"); }
 add_note() { NOTES+=("$1"); }
+
+@test "отчёт по сервису: выключенные HTTP и HTTPS не дублируют сохранённый localhost" {
+  networksetup() {
+    printf 'Enabled: No\nServer: 127.0.0.1\nPort: 10809\nAuthenticated Proxy Enabled: 0\n'
+  }
+  report_service_proxies "Wi-Fi" > "$OUT"
+  [ "$(cat "$OUT")" = "http_proxy=off https_proxy=off" ]
+  [ "$PROXY_SERVICES" = "Ethernet" ]
+}
+
+@test "отчёт по сервису: адрес включённого HTTPS остаётся виден ровно один раз" {
+  networksetup() {
+    if [ "$1" = "-getsecurewebproxy" ]; then echo "Enabled: Yes"; else echo "Enabled: No"; fi
+    printf 'Server: 127.0.0.1\nPort: 10809\nAuthenticated Proxy Enabled: 0\n'
+  }
+  report_service_proxies "Wi-Fi" > "$OUT"
+  [ "$(grep -Fc 'Server: 127.0.0.1' "$OUT")" -eq 1 ]
+  grep -q '^Port: 10809$' "$OUT"
+  grep -q '^Enabled: Yes$' "$OUT"
+  [ "$PROXY_SERVICES" = $'Ethernet\nWi-Fi' ]
+}
+
+@test "отчёт по сервису: ошибка networksetup видна, включённый SOCKS учитывается" {
+  networksetup() {
+    case "$1" in
+      -getwebproxy) echo 'Ошибка чтения HTTP' >&2; return 1 ;;
+      -getsecurewebproxy) echo 'Enabled: No' ;;
+      -getsocksfirewallproxy) echo 'Enabled: Yes' ;;
+    esac
+  }
+  report_service_proxies "Wi-Fi" > "$OUT"
+  grep -q 'Ошибка чтения HTTP' "$OUT"
+  [ "$PROXY_SERVICES" = $'Ethernet\nWi-Fi' ]
+}
 
 # --- заглушки системных команд ---
 run_with_timeout() { shift; "$@"; }
